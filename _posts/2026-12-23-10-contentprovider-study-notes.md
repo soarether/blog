@@ -25,7 +25,16 @@ attachApplication → AMS.publishContentProviders → ProviderMap　·　Content
 一句话总纲 ContentProvider 是四大组件中**唯一由"使用方"驱动宿主进程生死**的组件：客户端 `acquireProvider` 时，AMS（实际在 ContentProviderHelper）发现宿主进程不在，就替它 fork 出进程，并让客户端挂起等待 `onCreate()` 完成后 `publishContentProviders()`——之后数据访问走 IContentProvider Binder，行数据走 CursorWindow（ashmem 共享内存，Binder 只传句柄）。
 
 ContentProvider 全链路鸟瞰客户端进程system_server (AMS)宿主进程（Provider）ContentResolver.
-query()acquireProvider(authority)① getContentProvider()getContentProviderImpl()ContentProviderHelper权限检查 + ProviderMap 查询进程活着 & 已发布直接返回 IContentProvider宿主进程不存在startProcessLocked()HostingRecord: CONTENT_PROVIDER② fork 进程ActivityThreadinstallProvider → 反射实例化attachInfo → onCreate() 主线程③ publishContentProvidersProviderMap 记录移除 10s 发布超时消息notifyAll 唤醒等待者④ 返回 IContentProvider binderquery() 走 Binder⑤ 行数据经 CursorWindowashmem 共享内存，只传句柄⑥ 数据不复制两份：共享内存读写两条超时：宿主 10s 内未 publish → 被杀（REASON_INITIALIZATION_FAILURE）；客户端最多等 20s → Failed to find provider infoContentResolver.CONTENT_PROVIDER_PUBLISH_TIMEOUT_MILLIS = 10s　·　CONTENT_PROVIDER_READY_TIMEOUT_MILLIS = 20s
+<div class="dg-card dg-seq">
+<div class="dg-head">query()acquireProvider(authority)</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">getContentProvider()getContentProviderImpl()ContentProviderHelper权限检查 + ProviderMap 查询进程活着 &amp; 已发布直接返回 IContentProvider宿主进程不存在startProcessLocked()HostingRecord: CONTENT_PROVIDER</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">fork 进程ActivityThreadinstallProvider → 反射实例化attachInfo → onCreate() 主线程</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">publishContentProvidersProviderMap 记录移除 10s 发布超时消息notifyAll 唤醒等待者</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">返回 IContentProvider binderquery() 走 Binder</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">行数据经 CursorWindowashmem 共享内存，只传句柄</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">数据不复制两份：共享内存读写两条超时：宿主 10s 内未 publish → 被杀（REASON_INITIALIZATION_FAILURE）；客户端最多等 20s → Failed to find provider infoContentResolver.CONTENT_PROVIDER_PUBLISH_TIMEOUT_MILLIS = 10s　·　CONTENT_PROVIDER_READY_TIMEOUT_MILLIS = 20s</div></li>
+</ol></div>
 
 图 0　全链路鸟瞰：发布（②③）与访问（①④⑤⑥）两条主线交汇于 system_server 的 ProviderMap
 
@@ -182,8 +191,26 @@ synchronized (mService) {
 
 pending 的客户端是怎么被释放的？ 有两条唤醒通路：① system_server 内部同步等待者（如 shell 通过 `getContentProviderExternal`）等在 `cpr.wait()` 上，被 `dst.notifyAll()` 直接唤醒；② 各客户端进程里 `ActivityThread.acquireProvider` 等在 `ProviderKey.mLock` 上，由 `onProviderPublishStatusLocked → IApplicationThread.notifyContentProviderPublishStatus()` 这个 Binder 回调跨进程唤醒。
 
-时序图①　发布线：attachApplication → install → publishsystem_server (AMS)Zygote宿主进程等待的客户端attachApplication(appThread)generateApplicationProvidersLocked()PMS.queryContentProviders(processName, uid)bindApplication(providers 列表)handleBindApplication → installContentProvidersinstallProvider：反射实例化 ProviderattachInfo → onCreate()（主线程，同步）publishContentProviders(holders)ProviderMap.putProviderByName/ByClassmLaunchingProviders 移除removeMessages（10s 发布超时 / 20s 等待超时）dst.notifyAll()（唤醒 system_server 内同步等待者）notifyContentProviderPublishStatus(holder, authorities, userId)key.
-mHolder = holderkey.mLock.notifyAll()（ActivityThread 侧）wait 返回，客户端拿到 IContentProvider 并缓存到本地 mProviderMap异常分支：宿主 10s 内未 publishCONTENT_PROVIDER_PUBLISH_TIMEOUT_MSG → processContentProviderPublishTimedOutLocked()→ removeProcessLocked(REASON_INITIALIZATION_FAILURE, "timeout publishing content providers")备注：暖启动场景（进程活着但 Provider 未装）走 scheduleInstallProvider → handleInstallProvider，同样汇入 installContentProviders
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">时序图①　发布线：attachApplication</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">install</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">publishsystem_server (AMS)Zygote宿主进程等待的客户端attachApplication(appThread)generateApplicationProvidersLocked()PMS.queryContentProviders(processName, uid)bindApplication(providers 列表)handleBindApplication</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">installContentProvidersinstallProvider：反射实例化 ProviderattachInfo</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">onCreate()（主线程，同步）publishContentProviders(holders)ProviderMap.putProviderByName/ByClassmLaunchingProviders 移除removeMessages（10s 发布超时 / 20s 等待超时）dst.notifyAll()（唤醒 system_server 内同步等待者）notifyContentProviderPublishStatus(holder, authorities, userId)key.mHolder = holderkey.mLock.notifyAll()（ActivityThread 侧）wait 返回，客户端拿到 IContentProvider 并缓存到本地 mProviderMap异常分支：宿主 10s 内未 publishCONTENT_PROVIDER_PUBLISH_TIMEOUT_MSG</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">processContentProviderPublishTimedOutLocked()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">removeProcessLocked(REASON_INITIALIZATION_FAILURE, "timeout publishing content providers")备注：暖启动场景（进程活着但 Provider 未装）走 scheduleInstallProvider</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">handleInstallProvider，同样汇入 installContentProviders</div>
+</div>
+</div>
+
 
 图 1　发布时序：attachApplication 配发 → 主线程 onCreate → publish 登记 → 双通路唤醒等待者
 
@@ -318,8 +345,30 @@ void processContentProviderPublishTimedOutLocked(ProcessRecord app) {
 
 ```
 
-时序图②　访问线：冷启动、挂起等待与超时分支客户端进程system_server (AMS)宿主进程（未启动）getContentProvider(thread, pkg, auth, userId, stable)getContentProviderImpl()checkContentProviderPermission（不过 → SecurityException）ProviderMap 未命中 / cpr.provider == nullstartProcessLocked（HostingRecord: CONTENT_PROVIDER）mLaunchingProviders.add(cpr)conn.waiting = true延时消息 WAIT_FOR_CONTENT_PROVIDER_TIMEOUT（20s）并已为宿主挂 10s CONTENT_PROVIDER_PUBLISH_TIMEOUT_MSGreturn holder（provider = null）—— binder 线程不被阻塞key.
-mLock.wait(20s)ActivityThread.acquireProvider 内Zygote fork → ActivityThread.mainattachApplication → bindApplicationinstallProvider → onCreate()（主线程）publishContentProviders(holders)ProviderMap 登记 · removeMessages(两条超时)cpr.provider = src.providernotifyContentProviderPublishStatus(holder, ...)wait 返回 → 缓存 provideracquireProvider 返回 IContentProvider超时分支：宿主 10s 未 publish → 进程被杀（非 ANR）；客户端 20s 未等到 → holder=nulllog: "Failed to find provider info for <authority>"；上层通常表现为 NullPointerException 或 IllegalArgumentException真 ANR 在另一条路：宿主 provider 方法卡死主线程 → appNotRespondingViaProvider → TimeoutRecord.forContentProvider
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">时序图②　访问线：冷启动、挂起等待与超时分支客户端进程system_server (AMS)宿主进程（未启动）getContentProvider(thread, pkg, auth, userId, stable)getContentProviderImpl()checkContentProviderPermission（不过</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">SecurityException）ProviderMap 未命中 / cpr.provider == nullstartProcessLocked（HostingRecord: CONTENT_PROVIDER）mLaunchingProviders.add(cpr)conn.waiting = true延时消息 WAIT_FOR_CONTENT_PROVIDER_TIMEOUT（20s）并已为宿主挂 10s CONTENT_PROVIDER_PUBLISH_TIMEOUT_MSGreturn holder（provider = null）—— binder 线程不被阻塞key.mLock.wait(20s)ActivityThread.acquireProvider 内Zygote fork</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ActivityThread.mainattachApplication</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">bindApplicationinstallProvider</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">onCreate()（主线程）publishContentProviders(holders)ProviderMap 登记 · removeMessages(两条超时)cpr.provider = src.providernotifyContentProviderPublishStatus(holder, ...)wait 返回</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">缓存 provideracquireProvider 返回 IContentProvider超时分支：宿主 10s 未 publish</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">进程被杀（非 ANR）；客户端 20s 未等到</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">holder=nulllog: "Failed to find provider info for &lt;authority&gt;"；上层通常表现为 NullPointerException 或 IllegalArgumentException真 ANR 在另一条路：宿主 provider 方法卡死主线程</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">appNotRespondingViaProvider</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">TimeoutRecord.forContentProvider</div>
+</div>
+</div>
+
 
 图 2　冷启动访问时序：AMS 立即返回空 holder，等待被转移到客户端进程，发布后 Binder 回调唤醒
 
@@ -398,7 +447,15 @@ public void writeToParcel(Parcel dest, int flags) {
 - **结果集大、单行小**：一次只装得下窗口容量的若干行。客户端 `moveToNext` 滑出当前窗口（`mStartPos` 之后）时，`BulkCursorToCursorAdaptor.onMove` 通过 `IBulkCursor` 向服务端请求"以当前行为起点"的下一块窗口，再次经 ashmem 传递——即**按窗口分页**，上层无感。
 - **单行就放不下**：一行（特别是大 BLOB）超过整窗容量时，填窗失败，抛出 `SQLiteBlobTooBigException: Row too big to fit into CursorWindow`。对策：减小行（投影列、子查询分片）、调大窗口尺寸、或改用流式方案（文件 + Uri，或 `blobFileDescriptor`）。
 
-时序图③　query 与 CursorWindow 数据流客户端进程Binder 驱动宿主进程（Provider）IContentProvider.query(attributionSource, uri, ...)执行 SQLite 查询fillWindow：行数据写入 CursorWindow（ashmem ≈2MB）Parcel：writeInt(mStartPos) + nativeWriteToParcel（只传 ashmem fd）nativeCreateFromParcelmmap 同一块共享内存零拷贝读取行数据moveToNext 滑动读取getCount() 触发首窗填充滑出窗口 → IBulkCursor.getWindow(startPos) 请求下一块窗口（按窗分页）异常分支：单行 > 窗口容量 → SQLiteBlobTooBigException("Row too big to fit into CursorWindow")对策：精简投影 / 拆分大字段 / 调大 config_cursorWindowSizeSize / 大对象走文件描述符另注：ContentResolver 同时持有 stable / unstable 两种引用计数，unstable 宿主死亡可自动重建，stable 则会保活宿主进程
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">时序图③　query 与 CursorWindow 数据流客户端进程Binder 驱动宿主进程（Provider）IContentProvider.query(attributionSource, uri, ...)执行 SQLite 查询fillWindow：行数据写入 CursorWindow（ashmem ≈2MB）Parcel：writeInt(mStartPos) + nativeWriteToParcel（只传 ashmem fd）nativeCreateFromParcelmmap 同一块共享内存零拷贝读取行数据moveToNext 滑动读取getCount() 触发首窗填充滑出窗口</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">IBulkCursor.getWindow(startPos) 请求下一块窗口（按窗分页）异常分支：单行 &gt; 窗口容量</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">SQLiteBlobTooBigException("Row too big to fit into CursorWindow")对策：精简投影 / 拆分大字段 / 调大 config_cursorWindowSizeSize / 大对象走文件描述符另注：ContentResolver 同时持有 stable / unstable 两种引用计数，unstable 宿主死亡可自动重建，stable 则会保活宿主进程</div>
+</div>
+</div>
 
 图 3　query 数据流：SQL 在宿主执行，行数据经 ashmem 共享，Binder 只传 fd 与起点偏移
 
@@ -585,5 +642,5 @@ Q8：客户端进程里 acquireProvider 有并发问题吗？
 
 走读结论 Provider 的本质是**"把一次跨进程数据访问，升级成一次带超时、带权限、带进程生命周期的调度事件"**：system_server 是唯一的调度中枢（ProviderMap 是事实上的注册表），宿主进程的生死由使用方的需求驱动，数据面则被刻意从 Binder 通道剥离到 ashmem（CursorWindow），使"控制面小消息、数据面零拷贝"。理解了"空 holder + 两端 wait/notify + 两条超时"这套异步握手，Provider 的一切表象（拉起进程、ANR 争议、publish 超时被杀）都有据可查。对照 SharedPreferencesImpl 可见：没有系统调度参与的存储，永远只是进程的私产。
 
-参考源码：aosp-mirror/platform_frameworks_base `main` 分支（2026-11 快照）· ActivityThread.java / ActivityManagerService.java / ContentProviderHelper.java / ContentProviderRecord.java / ProviderMap.java / ContentResolver.java / CursorWindow.java / SQLiteDatabase.java / ContentProvider.java / SharedPreferencesImpl.java
+<div class="dg-card dg-pano"><div class="dg-pano-body">参考源码：aosp-mirror/platform_frameworks_base `main` 分支（2026-11 快照）· ActivityThread.java / ActivityManagerService.java / ContentProviderHelper.java / ContentProviderRecord.java / ProviderMap.java / ContentResolver.java / CursorWindow.java / SQLiteDatabase.java / ContentProvider.java / SharedPreferencesImpl.java</div></div>
 {% endraw %}

@@ -24,7 +24,17 @@ VSYNC → Choreographer.doFrame → ViewRootImpl.performTraversals → RenderThr
 
 一句话 **一帧 = VSYNC 唤醒 App 主线程执行 measure/layout/记录 DisplayList，RenderThread 完成绘制并由 BLASTBufferQueue 以一个原子 Transaction 把 buffer 直接提交给 SurfaceFlinger，SF 在下一个 VSYNC 选择图层合成上屏**；WMS 全程不碰像素，只管理 WindowState / SurfaceControl 的窗口元数据与 z 序。
 
-App 进程ChoreographerdoFrame：5 类回调ViewRootImplperformTraversalsRenderThreadHardwareRenderer 绘制BLASTBufferQueuebuffer → TransactionCALLBACK_TRAVERSALmeasure / layout / drawsync + drawDisplayEventReceiverVSYNC-sf → VSYNC-appWMS / system_serverWindowState · SurfaceControl · z 序SurfaceFlingercommit → compositeDisplay / HWC上屏，发下一个 VSYNConVsync（异步消息）relayout / WindowState 元数据Transaction.apply()（BLAST 直提）presenthw vsync 周期驱动
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">App 进程ChoreographerdoFrame：5 类回调ViewRootImplperformTraversalsRenderThreadHardwareRenderer 绘制BLASTBufferQueuebuffer</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">TransactionCALLBACK_TRAVERSALmeasure / layout / drawsync + drawDisplayEventReceiverVSYNC-sf</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">VSYNC-appWMS / system_serverWindowState · SurfaceControl · z 序SurfaceFlingercommit</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">compositeDisplay / HWC上屏，发下一个 VSYNConVsync（异步消息）relayout / WindowState 元数据Transaction.apply()（BLAST 直提）presenthw vsync 周期驱动</div>
+</div>
+</div>
 
 图 0：一帧全链路鸟瞰 —— 主线程做布局与录制，RenderThread 做绘制，BLAST 做原子提交，SF 做合成
 
@@ -172,7 +182,21 @@ dirty 区域在硬件加速下的真相 `mDirty` 只用于判断"要不要画"�
 
 ## 时序图①：一帧主链路（VSYNC → 提交）
 
-SF VSYNC主线程RenderThreadSurfaceFlingeronVsync → post 异步消息Choreographer.doFrameINPUT → ANIMATION → INSETS → TRAVERSAL → COMMITperformTraversalsmeasurelayoutrelayoutWindow（binder，仅必要时）ThreadedRenderer.draw：sync RenderNode 树syncAndDrawFrame：GPU 渲染画进 BBQ 的 bufferBBQ：Transaction.apply(buffer+可见性)commit（latch buffers）composite（HWC / GPU 合成）present下一帧…buffer 释放回调 / TransactionCommittedCallback
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">SF VSYNC主线程RenderThreadSurfaceFlingeronVsync</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">post 异步消息Choreographer.doFrameINPUT</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ANIMATION</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">INSETS</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">TRAVERSAL</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">COMMITperformTraversalsmeasurelayoutrelayoutWindow（binder，仅必要时）ThreadedRenderer.draw：sync RenderNode 树syncAndDrawFrame：GPU 渲染画进 BBQ 的 bufferBBQ：Transaction.apply(buffer+可见性)commit（latch buffers）composite（HWC / GPU 合成）present下一帧…buffer 释放回调 / TransactionCommittedCallback</div>
+</div>
+</div>
 
 图 1：一帧的主链路时序 —— 主线程与 RenderThread 分工，BLAST 把"buffer + 图层状态"作为原子事务提交给 SF
 
@@ -299,7 +323,15 @@ void BLASTBufferQueue::onFrameAvailable(const BufferItem& item) {
 
 ### 时序图②：BLAST 直提 vs 旧 queueBuffer 路径
 
-旧路径（≤ Android 10）：App 主线程BufferQueue(IGBP)WMS / WindowSurfaceSurfaceFlingerqueueBuffer（binder）onFrameAvailable（binder 回调）WMS 收到后再决定"何时可见"latchAndPlaceSurface / applyTransaction（binder）buffer 元数据上送 SF（二次跨进程）frame available/释放回调 → 解锁再 dequeue痛点：buffer 与"窗口可见性/位置"分两路到达 SF，可能撕裂；多次 binder 往返BLAST 路径（Android 12+）：App 主线程BLASTBufferQueue(native)SurfaceFlingerWMS（旁观）RenderThread 完成绘制 → onFrameAvailableTransaction.apply()：setBuffer+尺寸+crop+z 序 一并原子提交仅层级/权限变更时才介入TransactionCommittedCallback / releaseBuffer（归还 buffer，可立即重画）收益：一帧一个原子事务，杜绝"新 buffer + 旧状态"撕裂；WMS 减负；延迟更可控
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">旧路径（≤ Android 10）：App 主线程BufferQueue(IGBP)WMS / WindowSurfaceSurfaceFlingerqueueBuffer（binder）onFrameAvailable（binder 回调）WMS 收到后再决定"何时可见"latchAndPlaceSurface / applyTransaction（binder）buffer 元数据上送 SF（二次跨进程）frame available/释放回调</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">解锁再 dequeue痛点：buffer 与"窗口可见性/位置"分两路到达 SF，可能撕裂；多次 binder 往返BLAST 路径（Android 12+）：App 主线程BLASTBufferQueue(native)SurfaceFlingerWMS（旁观）RenderThread 完成绘制</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">onFrameAvailableTransaction.apply()：setBuffer+尺寸+crop+z 序 一并原子提交仅层级/权限变更时才介入TransactionCommittedCallback / releaseBuffer（归还 buffer，可立即重画）收益：一帧一个原子事务，杜绝"新 buffer + 旧状态"撕裂；WMS 减负；延迟更可控</div>
+</div>
+</div>
 
 图 3：旧 queueBuffer 路径 vs BLAST 直提路径 —— 事务原子性与跨进程次数的差别
 

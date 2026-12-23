@@ -18,8 +18,34 @@ permalink: /kb/framework/12-android-binder-study-notes/
 
 Binder 是 Android 的骨架：四大组件的启动、AMS/PMS/WMS 的调用、应用与系统的每一次跨进程握手，走的都是它。整条链路只涉及**三份代码**：每进程一份的用户态库 `libbinder`（及其 Java 皮肤）、一份唯一的内核驱动 `binder`、一个唯一的守护进程 `servicemanager`。
 
-客户端进程 (Client)AIDL Stub / BinderProxy (Java)android_util_Binder.cpp (JNI)BpBinder(handle) + ParcelIPCThreadState::transact()ProcessState（进程单例）mDriverFD · mVMStart · 线程池fd① /dev/binder　fd② mmap 区1MB - 2×PAGE，PROT_READ线程池: binder:pid_1(主) ... binder:pid_15内核 binder 驱动drivers/android/binder.
-c（android-mainline）binder_ioctl(BINDER_WRITE_READ)用户态唯一入口，读写一体binder_proc / binder_threadbinder_node / binder_refbinder_transaction + binder_buffer(接收缓存)binder_transaction() 核心引擎定位目标 → 目标进程分配 buffer → 一次拷贝 → 唤醒todo 队列 / waiting_threads / async_todobinder_procs 全局链表 · context（每 binder 设备一个）context_mgr_node = servicemanager 的 node服务进程 (Server)BBinder::transact → onTransactJava 侧是 JavaBBinder → execTransactIPCThreadState（每线程一份, TLS）mIn / mOut Parcel（256B 起步）fd① /dev/binder　fd② mmap 区 1MB驱动在此区内为收到的数据分配 binder_buffer线程池中 idle 线程阻塞在 ioctl 上等活servicemanager (PID 常驻)BINDER_SET_CONTEXT_MGR_EXT成为 handle=0 的 context manager名字 → binder 引用 的电话簿Looper+epoll 监听 binder fd，线程池=0ioctl 读写ioctl 阻塞等活也是 binder 客户端(专管 handle 0)一次典型调用：客户端 writeTransactionData → ioctl → 驱动在服务进程 mmap 区分配 buffer 并一次拷贝 → 唤醒服务线程 → onTransact → BC_REPLY 原路返回全程只有内核做的一次 copy_from_user；数据从不落在内核中转缓存里
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">客户端进程 (Client)AIDL Stub / BinderProxy (Java)android_util_Binder.cpp (JNI)BpBinder(handle) + ParcelIPCThreadState::transact()ProcessState（进程单例）mDriverFD · mVMStart · 线程池fd① /dev/binder　fd② mmap 区1MB - 2×PAGE，PROT_READ线程池: binder:pid_1(主) ... binder:pid_15内核 binder 驱动drivers/android/binder.c（android-mainline）binder_ioctl(BINDER_WRITE_READ)用户态唯一入口，读写一体binder_proc / binder_threadbinder_node / binder_refbinder_transaction + binder_buffer(接收缓存)binder_transaction() 核心引擎定位目标</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">目标进程分配 buffer</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">一次拷贝</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">唤醒todo 队列 / waiting_threads / async_todobinder_procs 全局链表 · context（每 binder 设备一个）context_mgr_node = servicemanager 的 node服务进程 (Server)BBinder::transact</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">onTransactJava 侧是 JavaBBinder</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">execTransactIPCThreadState（每线程一份, TLS）mIn / mOut Parcel（256B 起步）fd① /dev/binder　fd② mmap 区 1MB驱动在此区内为收到的数据分配 binder_buffer线程池中 idle 线程阻塞在 ioctl 上等活servicemanager (PID 常驻)BINDER_SET_CONTEXT_MGR_EXT成为 handle=0 的 context manager名字</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">binder 引用 的电话簿Looper+epoll 监听 binder fd，线程池=0ioctl 读写ioctl 阻塞等活也是 binder 客户端(专管 handle 0)一次典型调用：客户端 writeTransactionData</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ioctl</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">驱动在服务进程 mmap 区分配 buffer 并一次拷贝</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">唤醒服务线程</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">onTransact</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">BC_REPLY 原路返回全程只有内核做的一次 copy_from_user；数据从不落在内核中转缓存里</div>
+</div>
+</div>
+
 
 图 0 · Binder 三方架构：两个进程 + 一个驱动 + 一个大总管。
 注意两个进程各有独立的 1MB mmap 接收区
@@ -148,7 +174,18 @@ static int binder_open(struct inode *nodp, struct file *filp) {
 
 时序图①把上面三步串起来：
 
-业务线程第一个碰 binder 的线程ProcessState进程单例 std::call_onceopen_driver()libbinder 静态函数内核 binder 驱动drivers/android/binder.c01ProcessState::self()02std::call_once → pthread_atfork() → new ProcessState03open("/dev/binder", O_RDWR|O_CLOEXEC)04→ binder_open()建 binder_proc · 挂 binder_procs 链表 · dbitmap_init05ioctl BINDER_VERSION协议版本必须一致(8)，否则拒绝工作06ioctl BINDER_SET_MAX_THREADS = 15proc->max_threads，驱动据此决定要不要喊人加班07ioctl BINDER_ENABLE_ONEWAY_SPAM_DETECTIONoneway 轰炸检测(可查 /dev/binderfs/features/ 是否支持)08mmap(nullptr, 1MB-2页, PROT_READ, MAP_PRIVATE|MAP_NORESERVE, fd, 0)→ binder_mmap → binder_alloc_mmap_handler：登记接收缓冲区，内核按需映射物理页gProcess 单例就绪：mDriverFD + mVMStart + max_threads=15此后进程内任何线程调用 IPCThreadState::self() 都会复用这份状态；fork 会令其立即失效(FATAL)
+<div class="dg-card dg-seq">
+<div class="dg-head">业务线程第一个碰 binder 的线程ProcessState进程单例 std::call_onceopen_driver()libbinder 静态函数内核 binder 驱动drivers/android/binder.c</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">ProcessState::self()</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">std::call_once → pthread_atfork() → new ProcessState</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">open("/dev/binder", O_RDWR|O_CLOEXEC)</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">→ binder_open()建 binder_proc · 挂 binder_procs 链表 · dbitmap_init</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">ioctl BINDER_VERSION协议版本必须一致(8)，否则拒绝工作</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">ioctl BINDER_SET_MAX_THREADS = 15proc-&gt;max_threads，驱动据此决定要不要喊人加班</div></li>
+<li><span class="dg-num">07</span><div class="dg-text">ioctl BINDER_ENABLE_ONEWAY_SPAM_DETECTIONoneway 轰炸检测(可查 /dev/binderfs/features/ 是否支持)</div></li>
+<li><span class="dg-num">08</span><div class="dg-text">mmap(nullptr, 1MB-2页, PROT_READ, MAP_PRIVATE|MAP_NORESERVE, fd, 0)→ binder_mmap → binder_alloc_mmap_handler：登记接收缓冲区，内核按需映射物理页gProcess 单例就绪：mDriverFD + mVMStart + max_threads=15此后进程内任何线程调用 IPCThreadState::self() 都会复用这份状态；fork 会令其立即失效(FATAL)</div></li>
+</ol></div>
 
 图 ① · ProcessState 初始化时序：open 对暗号 → 设线程上限 → mmap 收件箱。此后进程才算「接入 binder 世界」
 
@@ -251,7 +288,19 @@ if (proc->requested_threads == 0                    // 没有已发出的加班�
 
 时序图②：
 
-main 线程调用 startThreadPoolbinder:pid_1 (主)BC_ENTER_LOOPER内核驱动todo / waiting_threadsProcessState(spawn 逻辑)executeCommand(BR_SPAWN_LOOPER)01startThreadPool() → spawnPooledThread(isMain=true) → 创建主池线程02PoolThread::threadLoop → joinThreadPool(true)03ioctl: 写 BC_ENTER_LOOPER，读…（阻塞）驱动置 ENTERED 位，线程入 waiting_threads 待命04事务到达 → 分发 BR_TRANSACTION → 主线程 onTransact 干活05第二笔事务到达，主线程正忙，proc->todo 没人认领06read 尾部查岗：requested_threads==0 且 waiting_threads 空且 < max→ 塞一条 BR_SPAWN_LOOPER 给当前在驱动的线程07executeCommand(BR_SPAWN_LOOPER) → spawnPooledThread(false)08新线程 binder:pid_2 诞生 → ioctl 写 BC_REGISTER_LOOPER驱动核销 requested_threads 名额，置 REGISTERED 位09todo 中的事务派给新线程 → 并发服务恢复循环 04→08：忙不过来就补一人，直到 requested_threads_started == max_threads(15)非主线程遇 TIMED_OUT/错误 → BC_EXIT_LOOPER 退出；主线程(joinThreadPool(true))与进程共存亡
+<div class="dg-card dg-seq">
+<div class="dg-head">main 线程调用 startThreadPoolbinder:pid_1 (主)BC_ENTER_LOOPER内核驱动todo / waiting_threadsProcessState(spawn 逻辑)executeCommand(BR_SPAWN_LOOPER)</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">startThreadPool() → spawnPooledThread(isMain=true) → 创建主池线程</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">PoolThread::threadLoop → joinThreadPool(true)</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">ioctl: 写 BC_ENTER_LOOPER，读…（阻塞）驱动置 ENTERED 位，线程入 waiting_threads 待命</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">事务到达 → 分发 BR_TRANSACTION → 主线程 onTransact 干活</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">第二笔事务到达，主线程正忙，proc-&gt;todo 没人认领</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">read 尾部查岗：requested_threads==0 且 waiting_threads 空且 &lt; max→ 塞一条 BR_SPAWN_LOOPER 给当前在驱动的线程</div></li>
+<li><span class="dg-num">07</span><div class="dg-text">executeCommand(BR_SPAWN_LOOPER) → spawnPooledThread(false)</div></li>
+<li><span class="dg-num">08</span><div class="dg-text">新线程 binder:pid_2 诞生 → ioctl 写 BC_REGISTER_LOOPER驱动核销 requested_threads 名额，置 REGISTERED 位</div></li>
+<li><span class="dg-num">09</span><div class="dg-text">todo 中的事务派给新线程 → 并发服务恢复循环 04→08：忙不过来就补一人，直到 requested_threads_started == max_threads(15)非主线程遇 TIMED_OUT/错误 → BC_EXIT_LOOPER 退出；主线程(joinThreadPool(true))与进程共存亡</div></li>
+</ol></div>
 
 图 ② · 线程池启动与驱动主导的动态扩容：驱动是真正的「HR」，用户态只是照单招人
 
@@ -321,8 +370,21 @@ Status BackendUnifiedServiceManager::getService2(const ::std::string& name, os::
 
 下面把「注册」与「获取」画在一张图里。核心看点是 **flat_binder_object 的类型翻转**：服务方写出的 `BINDER_TYPE_BINDER`（实体），经过驱动在接收方世界里都变成 `BINDER_TYPE_HANDLE`（引用）。
 
-服务进程addService 的提供方内核 binder 驱动binder_transaction / 对象翻译servicemanagerhandle 0 · epoll 单线程客户进程getService 的调用方── 开机阶段：SM 就位（BINDER_SET_CONTEXT_MGR_EXT）──01ioctl BINDER_SET_CONTEXT_MGR_EXT → context->binder_context_mgr_node = 新 node── 服务注册：addService("activity"…) ──02defaultServiceManager()->addService(name, binder)：Parcel 写入 flat_binder_object{BINDER_TYPE_BINDER, ptr, cookie}代理路径：AIDL Stub → BinderProxy.
-transact → IPCThreadState::transact(handle=0)03ioctl: BC_TRANSACTION(handle=0)04handle 0 → ctx_mgr_node；binder_translate_binder：在 SM 进程为该 node 建 ref类型翻转 BINDER → HANDLE；在 SM 的 mmap 区分配 buffer、一次拷贝、唤醒 epoll05BR_TRANSACTION → ServiceManager::addService → mNameToBinder[name]=引用── 运行期：getService("activity") ──06checkService2：先查客户端缓存(BinderCacheWithInvalidation)未命中 →07ioctl: BC_TRANSACTION(handle=0, CHECK_SERVICE_TRANSACTION)驱动：handle 0 → ctx_mgr_node → 唤醒 SM08BC_REPLY：writeStrongBinder(查到的 node)09binder_translate_handle：在客户进程建 ref，dbitmap 分配 handle(如 1)类型翻转 HANDLE→HANDLE(换主)；queue 到客户进程，唤醒10BR_REPLY{BINDER_TYPE_HANDLE} → BpBinder(handle=1) → 写入客户端缓存，返回此后客户进程所有对 activity 的调用都拿 handle=1 直连服务进程，不再打扰 SM —— SM 只负责「查号台」，不当中转站
+<div class="dg-card dg-seq">
+<div class="dg-head">服务进程addService 的提供方内核 binder 驱动binder_transaction / 对象翻译servicemanagerhandle 0 · epoll 单线程客户进程getService 的调用方── 开机阶段：SM 就位（BINDER_SET_CONTEXT_MGR_EXT）──</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">ioctl BINDER_SET_CONTEXT_MGR_EXT → context-&gt;binder_context_mgr_node = 新 node── 服务注册：addService("activity"…) ──</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">defaultServiceManager()-&gt;addService(name, binder)：Parcel 写入 flat_binder_object{BINDER_TYPE_BINDER, ptr, cookie}代理路径：AIDL Stub → BinderProxy.transact → IPCThreadState::transact(handle=0)</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">ioctl: BC_TRANSACTION(handle=0)</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">handle 0 → ctx_mgr_node；binder_translate_binder：在 SM 进程为该 node 建 ref类型翻转 BINDER → HANDLE；在 SM 的 mmap 区分配 buffer、一次拷贝、唤醒 epoll</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">BR_TRANSACTION → ServiceManager::addService → mNameToBinder[name]=引用── 运行期：getService("activity") ──</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">checkService2：先查客户端缓存(BinderCacheWithInvalidation)未命中 →</div></li>
+<li><span class="dg-num">07</span><div class="dg-text">ioctl: BC_TRANSACTION(handle=0, CHECK_SERVICE_TRANSACTION)驱动：handle 0 → ctx_mgr_node → 唤醒 SM</div></li>
+<li><span class="dg-num">08</span><div class="dg-text">BC_REPLY：writeStrongBinder(查到的 node)</div></li>
+<li><span class="dg-num">09</span><div class="dg-text">binder_translate_handle：在客户进程建 ref，dbitmap 分配 handle(如 1)类型翻转 HANDLE→HANDLE(换主)；queue 到客户进程，唤醒</div></li>
+<li><span class="dg-num">10</span><div class="dg-text">BR_REPLY{BINDER_TYPE_HANDLE} → BpBinder(handle=1) → 写入客户端缓存，返回此后客户进程所有对 activity 的调用都拿 handle=1 直连服务进程，不再打扰 SM —— SM 只负责「查号台」，不当中转站</div></li>
+</ol></div>
+
 
 图 ③ · SM 自举、服务注册与获取：注意 02→04 与 08→09 两次「实体/引用类型翻译」
 

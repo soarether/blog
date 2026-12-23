@@ -302,7 +302,13 @@ private void scanDirTracedLI(File scanDir, int parseFlags, int scanFlags, ...) {
 
 ### 时序图②：verify → scan → reconcile → dexopt → Settings
 
-VerifyingSessionInstallPackageHelperPMS / SettingsPackageDexOptimizerinstalldverifyStage → start → handleStartVerifysendApkVerificationRequest（verifier 广播，可超时放行）校验齐 → onVerificationComplete → install()installPackagesTraced(requests)① prepare ② scan（scanPackageTraced 解析 manifest/signature）③ reconcile（权限/签名/共享库核对）④ renameAndUpdatePathscommitPackagesLocked：注册进 mPackagesSettings.writeLPr → packages.xml 原子写（先副本后替换）executePostCommitStepsLIF → DexOptHelper.performDexoptIfNeededperformDexOpt → dexOptPathfork dex2oat按 compilerFilter 生成 odex/vdexprepareAppDataAfterInstallLIF → 建目录、CE/DE 加密目录createdAppId / 数据目录就绪completeInstallProcess → handlePackagePostInstall发 ACTION_PACKAGE_ADDED/REPLACED 广播、通知 Launchersession.
+<div class="dg-card dg-seq">
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">prepare</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">scan（scanPackageTraced 解析 manifest/signature）</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">reconcile（权限/签名/共享库核对）</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">renameAndUpdatePathscommitPackagesLocked：注册进 mPackagesSettings.writeLPr → packages.xml 原子写（先副本后替换）executePostCommitStepsLIF → DexOptHelper.performDexoptIfNeededperformDexOpt → dexOptPathfork dex2oat按 compilerFilter 生成 odex/vdexprepareAppDataAfterInstallLIF → 建目录、CE/DE 加密目录createdAppId / 数据目录就绪completeInstallProcess → handlePackagePostInstall发 ACTION_PACKAGE_ADDED/REPLACED 广播、通知 Launchersession.</div></li>
+</ol></div>
 dispatchSessionFinished(INSTALL_SUCCEEDED)扫描这一步与开机共用：InitAppsHelper.scanDirTracedLI 同样会走到 scanPackageTraced，只是 parseFlags/scanFlags 不同（SCAN_AS_SYSTEM / SCAN_AS_PRIVILEGED / SCAN_NO_DEX …）。
 
 图 2 · 校验到提交：verifier 广播是"准入窗口"，签名/权限核对在 scan/reconcile，dexopt 与数据目录在 post-commit

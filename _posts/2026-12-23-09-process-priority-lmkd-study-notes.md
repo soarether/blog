@@ -24,7 +24,25 @@ OomAdjuster.updateOomAdjLSP() → ProcessList.setOomAdj() → lmkd PSI 监听 �
 
 一句话总览 **system_server 里的 OomAdjuster 负责“算”**（按进程状态给每个 app 进程算 oom_score_adj，前台 0、缓存 900~999），**lmkd 负责“写”与“杀”**（通过 socket 接收 AMS 下发的 adj 并写入 `/proc/<pid>/oom_score_adj`，同时监听内核 PSI 压力事件），**内核 OOM killer 只是最后兜底**——lmkd 按 adj 从高到低提前杀，尽量让内核 OOM 不发生。
 
-system_serverOomAdjusterupdateOomAdjLSP 状态机ProcessListsetOomAdj / batchSetOomAdj / LRUActivityManagerServiceupdateLruProcessLockedKillHandler 线程持有 lmkd 连接lmkd（system/memory/lmkd）socket 命令处理cmd_procprio → 写 oom_score_adjpidhash + procadjslot_listpid → proc；按 adj 挂桶PSI 监听 epoll/proc/pressure/memory 三档mp_event_common → find_and_kill_processkernelPSI（pressure stall）some/full stall 统计cgroup v2 / cpusetschedgroup 落盘OOM killer（兜底）看 oom_score 兜底选牺牲者/proc/<pid>/oom_score_adjLMK_PROCPRIOwritePSI 事件LMK_PROCKILL 通知算（framework） → 写（lmkd 代持） → 等（PSI） → 杀（lmkd SIGKILL） → 收尸（AMS + zygote/init）
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">system_serverOomAdjusterupdateOomAdjLSP 状态机ProcessListsetOomAdj / batchSetOomAdj / LRUActivityManagerServiceupdateLruProcessLockedKillHandler 线程持有 lmkd 连接lmkd（system/memory/lmkd）socket 命令处理cmd_procprio</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">写 oom_score_adjpidhash + procadjslot_listpid</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">proc；按 adj 挂桶PSI 监听 epoll/proc/pressure/memory 三档mp_event_common</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">find_and_kill_processkernelPSI（pressure stall）some/full stall 统计cgroup v2 / cpusetschedgroup 落盘OOM killer（兜底）看 oom_score 兜底选牺牲者/proc/&lt;pid&gt;/oom_score_adjLMK_PROCPRIOwritePSI 事件LMK_PROCKILL 通知算（framework）</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">写（lmkd 代持）</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">等（PSI）</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">杀（lmkd SIGKILL）</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">收尸（AMS + zygote/init）</div>
+</div>
+</div>
 
 图 0 · 三方角色与数据流：adj 的“算-写-杀”分工
 
@@ -379,7 +397,17 @@ static void proc_insert(struct proc *procp) {
 }
 ```
 
-时序① 用户切到后台 App B，A 的 oom_score_adj 如何生效用户 / WMSOomAdjusterProcessListlmkdB 进前台（activity 事件）updateOomAdjLSP(app)computeOomAdjLSP：A→900+, B→0applyOomAdjLSP → setOomAdj组包 LMK_PROCPRIOwriteLmkd(/dev/socket/lmkd)pid, uid, adj=900cmd_procpriowritefilestring/proc/<pidA>/oom_score_adj+ register_oom_adj_proc 进桶同一轮里 schedGroup 也会经 setProcessGroup 写 cgroup；持久进程不参与此流程
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">时序① 用户切到后台 App B，A 的 oom_score_adj 如何生效用户 / WMSOomAdjusterProcessListlmkdB 进前台（activity 事件）updateOomAdjLSP(app)computeOomAdjLSP：A</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">900+, B</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">0applyOomAdjLSP</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">setOomAdj组包 LMK_PROCPRIOwriteLmkd(/dev/socket/lmkd)pid, uid, adj=900cmd_procpriowritefilestring/proc/&lt;pidA&gt;/oom_score_adj+ register_oom_adj_proc 进桶同一轮里 schedGroup 也会经 setProcessGroup 写 cgroup；持久进程不参与此流程</div>
+</div>
+</div>
 
 图 1 · adj 从计算到落盘的完整调用链（AMS → socket → lmkd → procfs）
 
@@ -516,7 +544,19 @@ static struct proc *proc_adj_tail(int oomadj) {
 
 两个查杀参数 `ro.lmk.kill_heaviest_task=true` 时永远选 `proc_get_heaviest`（读 `/proc/pid/statm` 取 rss 最大者，好决策但慢）；默认 `false` 选 `proc_adj_tail`（快决策）。另外杀之前 `kill_one_process` 会重读 `/proc/<pid>/status` 校验 **tgid 一致（防 pid 复用）**、跳过僵尸进程，杀完 `pid_remove()` 出桶并经 `ctrl_data_write_lmk_kill_occurred` 回发通知。
 
-时序② 内存吃紧：PSI 事件 → lmkd 查杀 → AMS/zygote 收尸kernel PSIlmkd被杀缓存进程 Xsystem_server / zygoteepoll：PSI some 70ms/1s 超阈VMPRESS_LEVEL_MEDIUMmp_event_commonmeminfo/zoneinfo 解析minfree 档位 → min_score_adjfind_and_kill_processadj 从高到低扫桶proc_adj_tail 选中 X (adj 950)kill(pidX, SIGKILL)pidfd 死亡通知 / 收尸LMK_PROCKILL (pid, uid, adj)AMS 清 ProcessRecord；zygote 感知 fd 关闭；native 子进程由 init Service::Reap 收尸若内存仍不足 → 继续事件循环杀下一个；极端情况才由内核 OOM killer 兜底
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">时序② 内存吃紧：PSI 事件</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">lmkd 查杀</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">AMS/zygote 收尸kernel PSIlmkd被杀缓存进程 Xsystem_server / zygoteepoll：PSI some 70ms/1s 超阈VMPRESS_LEVEL_MEDIUMmp_event_commonmeminfo/zoneinfo 解析minfree 档位</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">min_score_adjfind_and_kill_processadj 从高到低扫桶proc_adj_tail 选中 X (adj 950)kill(pidX, SIGKILL)pidfd 死亡通知 / 收尸LMK_PROCKILL (pid, uid, adj)AMS 清 ProcessRecord；zygote 感知 fd 关闭；native 子进程由 init Service::Reap 收尸若内存仍不足</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">继续事件循环杀下一个；极端情况才由内核 OOM killer 兜底</div>
+</div>
+</div>
 
 图 2 · 一次 MEDIUM 级 PSI 事件的生命周期（查杀 + 双端收尸）
 

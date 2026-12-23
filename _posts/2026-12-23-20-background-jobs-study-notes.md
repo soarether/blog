@@ -22,7 +22,17 @@ schedule() → 约束仲裁 → bind → onStartJob()　·　基于 AOSP `main` 
 
 一句话概括：**App 通过 Binder 把一个带约束的 JobInfo 交给 system_server 里的 JobSchedulerService；它把任务包装成 JobStatus 排进待命队列，由一打 controller 持续裁决"约束是否满足"；一旦全部满足，就由 JobServiceContext bind 到 App 进程的 JobService 回调 onStartJob()，用系统持有的 partial wake lock 兜底，跑完 jobFinished() 交还。**而 Doze 与 App Standby Bucket 则从"设备什么时候允许干活""这个 App 一天配额多少"两个更高维度做节流。
 
-App 进程JobScheduler.schedule()JobSchedulerServicesystem_server 单例mPendingJobQueue 就绪队列controllers（均 extends StateController）ConnectivityControllerTimeControllerBatteryControllerIdleControllerStorageControllerBackgroundJobsControllerDeviceIdleJobsControllerQuotaControllerContentObserverControllerPrefetch/Flexibility/…外部输入：ConnectivityManager / BatteryManager /UsageStats(bucket) / DeviceIdleController(Doze)StateChangedListeneronControllerStateChanged()JobServiceContext × 并发槽位bindService → onStartJob() → wake lock由 JobConcurrencyManager 统一分配App 的 JobServiceonStartJob() / onStopJob()jobFinished() 回报Binder注册 JobStatus约束满足 → onControllerStateChanged()maybeRunPendingJobs()bindjobFinished()
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">App 进程JobScheduler.schedule()JobSchedulerServicesystem_server 单例mPendingJobQueue 就绪队列controllers（均 extends StateController）ConnectivityControllerTimeControllerBatteryControllerIdleControllerStorageControllerBackgroundJobsControllerDeviceIdleJobsControllerQuotaControllerContentObserverControllerPrefetch/Flexibility/…外部输入：ConnectivityManager / BatteryManager /UsageStats(bucket) / DeviceIdleController(Doze)StateChangedListeneronControllerStateChanged()JobServiceContext × 并发槽位bindService</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">onStartJob()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">wake lock由 JobConcurrencyManager 统一分配App 的 JobServiceonStartJob() / onStopJob()jobFinished() 回报Binder注册 JobStatus约束满足</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">onControllerStateChanged()maybeRunPendingJobs()bindjobFinished()</div>
+</div>
+</div>
 
 图 1 · JobScheduler 顶层架构：controllers 感知系统状态，就绪后经 StateChangedListener 回流到调度核心，由 JobServiceContext 执行
 
@@ -207,7 +217,17 @@ JobStatus 在系统内由三元组唯一标识：`(uid, namespace, jobId)`——
 
 5. **超时仲裁**：见下方"超时"小节。
 
-App 进程JobSchedulerServiceJobServiceContextApp JobService1. schedule(JobInfo)startTrackingJobLocked → controllersJobStatus 入 mPendingJobQueue2. 约束满足 onControllerStateChangedmaybeRunPendingJobs → assignJobsToContexts3. executeRunnableJob(jobStatus)JobParameters + PARTIAL_WAKE_LOCKVERB_BINDING，bind 超时 18s 起表4. bindService → onServiceConnected5. onStartJob(params) → VERB_EXECUTING返回 false → 立即 handleFinished（不调 onStopJob）| true → 等待干活6. jobFinished(params, false)7. 释放 wakelock / context 复用周期任务按 flex 窗口重新入队
+<div class="dg-card dg-seq">
+<div class="dg-head">App 进程JobSchedulerServiceJobServiceContextApp JobService</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">schedule(JobInfo)startTrackingJobLocked → controllersJobStatus 入 mPendingJobQueue</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">约束满足 onControllerStateChangedmaybeRunPendingJobs → assignJobsToContexts</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">executeRunnableJob(jobStatus)JobParameters + PARTIAL_WAKE_LOCKVERB_BINDING，bind 超时 18s 起表</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">bindService → onServiceConnected</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">onStartJob(params) → VERB_EXECUTING返回 false → 立即 handleFinished（不调 onStopJob）| true → 等待干活</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">jobFinished(params, false)</div></li>
+<li><span class="dg-num">07</span><div class="dg-text">释放 wakelock / context 复用周期任务按 flex 窗口重新入队</div></li>
+</ol></div>
 
 图 2 · schedule → 仲裁 → bind → onStartJob → jobFinished 全链路时序
 
@@ -284,7 +304,7 @@ static final int STATE_QUICK_DOZE_DELAY = 7;   // Quick Doze：跳过 sensing/lo
 
 ```
 
-深度 Doze（deep）INACTIVEIDLE_PENDINGSENSINGLOCATINGIDLEIDLE_MAINTENANCE维护窗口：放行网络/任务QUICK_DOZE_DELAY跳过 sensing/locating到点/早退判定stepIdleStateLocked()浅度 Doze（light，LIGHT_STATE_*，:468-484）ACTIVEINACTIVEIDLEWAITING_FOR_NETWORK等网络就绪再进维护IDLE_MAINTENANCE短维护窗口两套状态机的差异：· light：不关网络、不动 Alarm，只做 job/广播级节流，无白名单概念· deep：断网络、挂起 wakelock、延迟 Alarm、job 约束全灭（白名单除外）· 任何亮屏/运动信号都会退回 ACTIVE；maintenance 由 exitMaintenanceEarlyIfNeededLocked() 提前打断（来电、亮屏等）白名单体系：· 用户级：ACTION_POWER_SAVE_WHITELIST_CHANGED（:2763）· 临时白名单：temp whitelist（DeviceIdleJobsController:105）· JobInfo setRequiresDeviceIdle(false) 时 deep doze 中 约束不满足；白名单 App 的 setDisableInDoze 例外（:218）
+<div class="dg-card dg-pano"><div class="dg-pano-body">深度 Doze（deep）INACTIVEIDLE_PENDINGSENSINGLOCATINGIDLEIDLE_MAINTENANCE维护窗口：放行网络/任务QUICK_DOZE_DELAY跳过 sensing/locating到点/早退判定stepIdleStateLocked()浅度 Doze（light，LIGHT_STATE_*，:468-484）ACTIVEINACTIVEIDLEWAITING_FOR_NETWORK等网络就绪再进维护IDLE_MAINTENANCE短维护窗口两套状态机的差异：· light：不关网络、不动 Alarm，只做 job/广播级节流，无白名单概念· deep：断网络、挂起 wakelock、延迟 Alarm、job 约束全灭（白名单除外）· 任何亮屏/运动信号都会退回 ACTIVE；maintenance 由 exitMaintenanceEarlyIfNeededLocked() 提前打断（来电、亮屏等）白名单体系：· 用户级：ACTION_POWER_SAVE_WHITELIST_CHANGED（:2763）· 临时白名单：temp whitelist（DeviceIdleJobsController:105）· JobInfo setRequiresDeviceIdle(false) 时 deep doze 中 约束不满足；白名单 App 的 setDisableInDoze 例外（:218）</div></div>
 
 图 3 · Doze 深度/浅度两套状态机；stepIdleStateLocked() 与 stepLightIdleStateLocked() 是唯一的推进器
 

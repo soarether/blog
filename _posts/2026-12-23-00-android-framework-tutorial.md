@@ -90,7 +90,7 @@ void MyService::onFirstRef() {          // 第一次被 sp 强引用时回调
 
 先在脑子里装一张"地图"。图中标红的部分就是本教程的主战场——**Framework 层**，它是 App 与内核之间的全部中间层。
 
-📱 App 层（你现在的位置）：你的 APK · 系统自带 App★ Framework Java 层（主战场）ActivityManagerService · WindowManagerService · PackageManagerServiceView/WMS 渲染体系 · Handler/Looper · NotificationManager · LocationManager ...Framework Native 层（C++）SurfaceFlinger · AudioFlinger · Binder libbinder · init · lmkd🔧 HAL 硬件抽象层：Camera HAL · Audio HAL · Sensors HAL🐧 Linux Kernel：进程调度 · 内存管理 · binder 驱动 · 显示驱动
+<div class="dg-card dg-pano"><div class="dg-pano-body"><br>📱 App 层（你现在的位置）：你的 APK · 系统自带 App<br>★ Framework Java 层（主战场）ActivityManagerService · WindowManagerService · PackageManagerServiceView/WMS 渲染体系 · Handler/Looper · NotificationManager · LocationManager ...Framework Native 层（C++）SurfaceFlinger · AudioFlinger · Binder libbinder · init · lmkd🔧 HAL 硬件抽象层：Camera HAL · Audio HAL · Sensors HAL🐧 Linux Kernel：进程调度 · 内存管理 · binder 驱动 · 显示驱动</div></div>
 
 图 1 · Android 分层架构：本教程 70% 精力在紫色区域（Java 层），30% 在绿色区域（Native 层）
 
@@ -678,7 +678,21 @@ AMS → App：调用 `IApplicationThread`（每个进程注册给 AMS 的回调�
 
 ### 7.1 一帧画面的完整旅程
 
-VSYNC 信号(16.6ms 一次)Choreographerinput→anim→draw测量布局绘制onMeasure等RenderThread录制+GPU渲染BufferQueueGraphicBufferSurfaceFlinger 合成App 进程内（主线程）跨进程 → SF 进程合成上屏输入事件回调也在同一条 VSYNC 心跳上：Choreographer 每 16.6ms 唤醒一次，依次执行 输入 → 动画 → 绘制 三种回调理解了这条管线，卡顿优化（Systrace 掉帧分析）、invalidate/requestLayout 的时机都有据可依
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">VSYNC 信号(16.6ms 一次)Choreographerinput</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">anim</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">draw测量布局绘制onMeasure等RenderThread录制+GPU渲染BufferQueueGraphicBufferSurfaceFlinger 合成App 进程内（主线程）跨进程</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">SF 进程合成上屏输入事件回调也在同一条 VSYNC 心跳上：Choreographer 每 16.6ms 唤醒一次，依次执行 输入</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">动画</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">绘制 三种回调理解了这条管线，卡顿优化（Systrace 掉帧分析）、invalidate/requestLayout 的时机都有据可依</div>
+</div>
+</div>
 
 图 4 · 渲染管线：主线程负责"画什么"，RenderThread/SF 负责"怎么上屏"
 

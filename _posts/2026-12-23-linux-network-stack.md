@@ -171,7 +171,29 @@ $ sysctl -w net.core.default_qdisc=fq
 
 ## 12 全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/c72218efc5c0cee558d148b44c1a7ba2-ae2e5f72e59e498e9e42e7e5bf065f18.html?t=6afd5376&sign=a528c7b7cb133008747be786e0efeffb4fd368d0#top)
 
-收包：NIC DMA → NAPI poll（中断篇）→ GRO 合并sk_buff 指针舞蹈穿层IP 层：路由决策 + netfilter PREROUTING/INPUT + conntrack转发走 FORWARD/POSTROUTINGTCP 层：三次握手（SYN 队列 → accept 队列）→ 状态机 → 接收队列 → 唤醒 epoll拥塞控制 cubic/bbr · 窗口自动调节 · 背压发包：TSO/GSO 大块下发 → qdisc 排队（fq_codel/fq）→ XPS 选核 → NIC与收包对称，netfilter OUTPUT/POSTROUTING 在此经过事故四件套：backlog 溢出 · TIME_WAIT 洪水 · conntrack 满 · throttle 式背压
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">收包：NIC DMA</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">NAPI poll（中断篇）</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">GRO 合并sk_buff 指针舞蹈穿层IP 层：路由决策 + netfilter PREROUTING/INPUT + conntrack转发走 FORWARD/POSTROUTINGTCP 层：三次握手（SYN 队列</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">accept 队列）</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">状态机</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">接收队列</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">唤醒 epoll拥塞控制 cubic/bbr · 窗口自动调节 · 背压发包：TSO/GSO 大块下发</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">qdisc 排队（fq_codel/fq）</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">XPS 选核</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">NIC与收包对称，netfilter OUTPUT/POSTROUTING 在此经过事故四件套：backlog 溢出 · TIME_WAIT 洪水 · conntrack 满 · throttle 式背压</div>
+</div>
+</div>
 
 图 12-1：协议栈收发全路径与经典事故点
 

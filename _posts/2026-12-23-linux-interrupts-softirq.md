@@ -131,7 +131,15 @@ ps 里可见的 `irq/N-mydev` 线程就是它——实时系统（PREEMPT_RT）�
 
 把本篇与 I/O 栈篇接通。高流量下"每个包一个硬中断"会把 CPU 打爆（中断风暴），NAPI（New API）的方案：**中断只敲一次门，然后轮询搬完一车货**。
 
-① 网卡 DMA 收包入 ring硬中断② ISR：关闭 IRQ + 挂 NAPI触发软中断③ NET_RX softirq④ poll 轮询：一次搬满 weight 个包没搬完 → 继续轮询（中断保持关闭）搬完了 → 重新打开 IRQ 等下次中断⑤ 协议栈逐层上送ip_rcv → tcp_v4_rcv → 按 4元组找 socket数据放入接收队列 → sk_data_ready⑥ 唤醒等在 epoll_wait 的进程（I/O 栈篇的"事件"由此产生）低负载：包少，中断模式为主（快）高负载：包洪流，轮询模式为主（省中断开销）自动切换，两全其美 —— NAPI 精髓
+<div class="dg-card dg-seq">
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">网卡 DMA 收包入 ring硬中断</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">ISR：关闭 IRQ + 挂 NAPI触发软中断</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">NET_RX softirq</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">poll 轮询：一次搬满 weight 个包没搬完 → 继续轮询（中断保持关闭）搬完了 → 重新打开 IRQ 等下次中断</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">协议栈逐层上送ip_rcv → tcp_v4_rcv → 按 4元组找 socket数据放入接收队列 → sk_data_ready</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">唤醒等在 epoll_wait 的进程（I/O 栈篇的"事件"由此产生）低负载：包少，中断模式为主（快）高负载：包洪流，轮询模式为主（省中断开销）自动切换，两全其美 —— NAPI 精髓</div></li>
+</ol></div>
 
 图 7-1：NAPI 收包——中断敲门 + 轮询搬货，低负载快、高负载稳
 
@@ -227,7 +235,19 @@ mutex/GFP_KERNEL/copy_from_user 在 ISR 或 tasklet 里 = 内核 Bug，可能死
 
 ## 12 全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
-硬件事件：网卡收包 / 磁盘完成 / 时钟 tick / 键盘上半部：硬中断（微秒级，不可睡眠）应答硬件 · 标记数据 · 挂下半部 —— 快进快出下半部三选一：softirq（核心子系统）｜ tasklet（快但不睡）｜ workqueue（可睡）现代演进：request_threaded_irq 把下半部变成可调度的内核线程网卡主线：RSS 多队列 → NAPI 轮询 → NET_RX softirq → socket 就绪 → epoll（I/O 栈篇）XDP 在最前端拦截 · RPS/RFS 在软件层分流多核分发：RSS(硬件) > RPS/RFS(软件) > 单核排队(瓶颈)
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">硬件事件：网卡收包 / 磁盘完成 / 时钟 tick / 键盘上半部：硬中断（微秒级，不可睡眠）应答硬件 · 标记数据 · 挂下半部 —— 快进快出下半部三选一：softirq（核心子系统）｜ tasklet（快但不睡）｜ workqueue（可睡）现代演进：request_threaded_irq 把下半部变成可调度的内核线程网卡主线：RSS 多队列</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">NAPI 轮询</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">NET_RX softirq</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">socket 就绪</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">epoll（I/O 栈篇）XDP 在最前端拦截 · RPS/RFS 在软件层分流多核分发：RSS(硬件) &gt; RPS/RFS(软件) &gt; 单核排队(瓶颈)</div>
+</div>
+</div>
 
 图 12-1：中断体系全景——从硬件事件到 epoll 事件
 

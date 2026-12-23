@@ -61,7 +61,7 @@ ext4、XFS、NFS、procfs、tmpfs 的实现天差地别，磁盘文件与内存�
 
 VFS 用四个结构体定义了文件世界的全部角色，所有具体文件系统都要实现它们的操作函数表：
 
-superblock（超级块）一个已挂载文件系统的全局信息：块大小 / 总容量 / 空闲 inode 数操作表 super_operations: write_inode 等inode（索引节点）一个文件的全部元数据：大小 / 权限 / 时间戳 / 数据块位置操作表 inode_operations: create, mkdir, lookupdentry（目录项）路径的一个组成部件：文件名 → inode 的映射，构成目录树dcache 缓存加速路径解析file（打开的文件）进程打开文件后的会话状态：当前偏移量 offset / 打开模式操作表 file_operations: read, write, mmap指向路径解析产生open 时绑定
+<div class="dg-card dg-pano"><div class="dg-pano-body">superblock（超级块）一个已挂载文件系统的全局信息：块大小 / 总容量 / 空闲 inode 数操作表 super_operations: write_inode 等inode（索引节点）一个文件的全部元数据：大小 / 权限 / 时间戳 / 数据块位置操作表 inode_operations: create, mkdir, lookupdentry（目录项）路径的一个组成部件：文件名 <span class="dg-arrow">→</span> inode 的映射，构成目录树dcache 缓存加速路径解析file（打开的文件）进程打开文件后的会话状态：当前偏移量 offset / 打开模式操作表 file_operations: read, write, mmap指向路径解析产生open 时绑定</div></div>
 
 图 2-1：VFS 四大对象——挂载产生 superblock，解析路径用 dentry 找到 inode，open 生成 file
 
@@ -277,7 +277,19 @@ $ kill -USR1 812     # 或 truncate 句柄 / 重启服务 → 空间立刻归还
 
 ## 12 全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/ddda274aa44e94b69c8db7caf441a399-2a947cdca3484d9481eac39bc19b3034.html?t=6afd505d&sign=2771189a639c89fa1a9cfe77df3882d6b13c8bba#top)
 
-应用：open / read / write / stat —— 只面对统一的系统调用fd → file → inode 的三层映射VFS：superblock ｜ dentry(树+dcache) ｜ inode ｜ file路径解析、权限检查、挂载点切换全在这一层具体文件系统：ext4 / XFS / NFS …extent 映射 + journal 日志Page Cache（内存管理篇的主角）读写先走缓存，脏页异步回写块层：IO 调度 → 驱动 → NVMe/HDD（DMA 搬运）虚线伴随：内存管理篇的缺页异常在文件映射（mmap）时同样走这条路一句话：名字在目录里，本质在 inode 里，快慢在 Page Cache 里，可靠在 journal 里
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">应用：open / read / write / stat —— 只面对统一的系统调用fd</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">file</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">inode 的三层映射VFS：superblock ｜ dentry(树+dcache) ｜ inode ｜ file路径解析、权限检查、挂载点切换全在这一层具体文件系统：ext4 / XFS / NFS …extent 映射 + journal 日志Page Cache（内存管理篇的主角）读写先走缓存，脏页异步回写块层：IO 调度</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">驱动</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">NVMe/HDD（DMA 搬运）虚线伴随：内存管理篇的缺页异常在文件映射（mmap）时同样走这条路一句话：名字在目录里，本质在 inode 里，快慢在 Page Cache 里，可靠在 journal 里</div>
+</div>
+</div>
 
 图 12-1：文件系统全景——从系统调用到磁盘的完整栈
 

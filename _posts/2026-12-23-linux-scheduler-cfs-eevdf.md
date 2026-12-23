@@ -54,7 +54,14 @@ CPU 核心数永远少于"想跑的进程数"（现代服务器动辄上千进�
 
 Linux 不存在"一个调度算法"，而是**调度类（sched_class）**的分层链表，从高到低依次询问"你有可运行的进程吗"，最高优先级的类说了算：
 
-stop_sched_class —— 最高：CPU 热插拔、主动负载均衡迁移（内核自用）dl_sched_class —— SCHED_DEADLINE：硬实时，按 deadline 精确供 CPU（EDF 算法）rt_sched_class —— SCHED_FIFO / SCHED_RR：软实时，优先级 1~99，永远压过普通进程fair_sched_class —— CFS / EEVDF：你日常见到的 99.9% 进程都在这里idle_sched_class —— idle 线程：什么都没有可跑时，CPU 进低功耗打盹①②③④⑤↻ pick_next_task()自上而下询问
+<div class="dg-card dg-seq">
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text"></div></li>
+<li><span class="dg-num">02</span><div class="dg-text"></div></li>
+<li><span class="dg-num">03</span><div class="dg-text"></div></li>
+<li><span class="dg-num">04</span><div class="dg-text"></div></li>
+<li><span class="dg-num">05</span><div class="dg-text">↻ pick_next_task()自上而下询问</div></li>
+</ol></div>
 
 图 2-1：调度类分层——实时类有任何可运行进程，CFS 类就一根毛都摸不到
 

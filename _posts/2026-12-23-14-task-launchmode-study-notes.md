@@ -377,7 +377,17 @@ class Task extends TaskFragment {
 
 为什么 Task 继承 TaskFragment 而不是反过来 TaskFragment 是"能装 Activity 并管理生命周期"的**最小公共能力**。Task 在此之上叠加回退栈、recents、窗口化（分屏/自由窗口）语义。这样 Jetpack 的 `SplitPlaceholderRule` 等嵌入方案就能在 Task 内部再开 TaskFragment 装副屏 Activity，而不必真的新开 Task——**容器能力下放，Task 保持"栈"的唯一身份**。
 
-RootWindowContainer窗口树根 · 持有所有 DisplayContentDisplayContent (×N)一块物理屏 / VirtualDisplayTaskDisplayArea（默认 + 外接副屏各自有）getDefaultTaskDisplayArea() · 容纳 Task 的"桌面"Task #4（leaf，在顶）recents 卡片 · mLastActiveTime 最新Task #2（singleInstance 独占）永远只有一个 ActivityRecordTask #1（Home，在最底）ACTIVITY_TYPE_HOMETask #4 内部（children 逆序渲染）ActivityRecord D（顶部·可见）TaskFragment（嵌入分裂）AR B1AR B2ActivityRecord A（根·返回键最后一站）↑ 返回顺序：D → (B2/B1) → A → 退到 下一个 Task（按 mLastActiveTime）dumpsys 每行对应一个节点：* TaskFragment / * Task / * ActivityRecord
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">RootWindowContainer窗口树根 · 持有所有 DisplayContentDisplayContent (×N)一块物理屏 / VirtualDisplayTaskDisplayArea（默认 + 外接副屏各自有）getDefaultTaskDisplayArea() · 容纳 Task 的"桌面"Task #4（leaf，在顶）recents 卡片 · mLastActiveTime 最新Task #2（singleInstance 独占）永远只有一个 ActivityRecordTask #1（Home，在最底）ACTIVITY_TYPE_HOMETask #4 内部（children 逆序渲染）ActivityRecord D（顶部·可见）TaskFragment（嵌入分裂）AR B1AR B2ActivityRecord A（根·返回键最后一站）↑ 返回顺序：D</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">(B2/B1)</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">A</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">退到 下一个 Task（按 mLastActiveTime）dumpsys 每行对应一个节点：* TaskFragment / * Task / * ActivityRecord</div>
+</div>
+</div>
 
 图 2 · 容器树：RootWindowContainer → DisplayContent → TaskDisplayArea → Task → (TaskFragment) → ActivityRecord
 

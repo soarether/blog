@@ -116,7 +116,19 @@ public static void main(String[] argv) {
 
 ### 时序图① · Zygote 启动与 forkSystemServer 入口
 
-initapp_processAndroidRuntimeZygoteInitZygoteServer① fork+exec app_process64native: startVm() + startReg() 注册 JNI② AndroidRuntime.start("ZygoteInit", ...)反射调用，Java 世界由此开始③ ZygoteInit.main(argv)④ startZygoteNoThreadCreation()setpgid(0,0)：fork 前禁新线程 + 自成进程组⑤ preload()（先于建 ZygoteServer！）preloadClasses / Resources / SharedLibs /AppProcessHALs / HttpEngine / WebView⑥ gcAndFinalize()fork 前清理内存，COW 更省⑦ initNativeState + new ZygoteServer(true)注册 /dev/socket/zygote (+USAP 池)⑧ forkSystemServer(...)→ 详见时序图②⑨ runSelectLoop() 无限循环父进程：select 等 AMS 的 fork 请求fork 返回两次：子进程拿走 Runnable 一去不回；父进程继续 runSelectLoop() 守护 App 启动(zygote 死了，system_server 会陪着自杀 —— init.rc 里的 onrestart 联动)
+<div class="dg-card dg-seq">
+<div class="dg-head">initapp_processAndroidRuntimeZygoteInitZygoteServer</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">fork+exec app_process64native: startVm() + startReg() 注册 JNI</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">AndroidRuntime.start("ZygoteInit", ...)反射调用，Java 世界由此开始</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">ZygoteInit.main(argv)</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">startZygoteNoThreadCreation()setpgid(0,0)：fork 前禁新线程 + 自成进程组</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">preload()（先于建 ZygoteServer！）preloadClasses / Resources / SharedLibs /AppProcessHALs / HttpEngine / WebView</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">gcAndFinalize()fork 前清理内存，COW 更省</div></li>
+<li><span class="dg-num">07</span><div class="dg-text">initNativeState + new ZygoteServer(true)注册 /dev/socket/zygote (+USAP 池)</div></li>
+<li><span class="dg-num">08</span><div class="dg-text">forkSystemServer(...)→ 详见时序图②</div></li>
+<li><span class="dg-num">09</span><div class="dg-text">runSelectLoop() 无限循环父进程：select 等 AMS 的 fork 请求fork 返回两次：子进程拿走 Runnable 一去不回；父进程继续 runSelectLoop() 守护 App 启动(zygote 死了，system_server 会陪着自杀 —— init.rc 里的 onrestart 联动)</div></li>
+</ol></div>
 
 图 1 · 从 init 到 ZygoteInit.main，再到 fork 出 system_server 的入口时序
 
@@ -251,7 +263,23 @@ static class MethodAndArgsCaller implements Runnable {
 
 ### 时序图② · forkSystemServer 完整调用链
 
-ZygoteInitZygote (native)RuntimeInitSystemServer拼装启动参数uid=1000, gid=1000, capabilities,niceName="system_server", 类名 SystemServer② Zygote.forkSystemServer(args)→ nativeForkSystemServer()③ native 层ZygoteHooks.preFork(检查单线程) →ForkAndSpecializeCommon(fork) → postForkCommon④ 返回 pid子进程分支 pid == 0⑤ handleSystemServerProcess()umask 0077 / setArgV0("system_server") /closeServerSocket()（关掉继承的 zygote socket）⑥ RuntimeInit.zygoteInit(targetSdk, argv, null)⑦ nativeZygoteInit()启动 Binder 线程池⑧ applicationInit → findStaticMainClass.forName("com.android.server.SystemServer")getMethod("main")⑨ return MethodAndArgsCaller（沿返回值层层 return，回到 main() 的栈底执行）⑩ caller.run() → 反射执行 SystemServer.main(null)⑪ new SystemServer().run() → 见时序图③
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">ZygoteInitZygote (native)RuntimeInitSystemServer拼装启动参数uid=1000, gid=1000, capabilities,niceName="system_server", 类名 SystemServer② Zygote.forkSystemServer(args)</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">nativeForkSystemServer()③ native 层ZygoteHooks.preFork(检查单线程)</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ForkAndSpecializeCommon(fork)</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">postForkCommon④ 返回 pid子进程分支 pid == 0⑤ handleSystemServerProcess()umask 0077 / setArgV0("system_server") /closeServerSocket()（关掉继承的 zygote socket）⑥ RuntimeInit.zygoteInit(targetSdk, argv, null)⑦ nativeZygoteInit()启动 Binder 线程池⑧ applicationInit</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">findStaticMainClass.forName("com.android.server.SystemServer")getMethod("main")⑨ return MethodAndArgsCaller（沿返回值层层 return，回到 main() 的栈底执行）⑩ caller.run()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">反射执行 SystemServer.main(null)⑪ new SystemServer().run()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">见时序图③</div>
+</div>
+</div>
 
 图 2 · forkSystemServer 的完整调用链：native fork → 环境收拾 → Binder 线程池 → 反射进 SystemServer.main
 
@@ -342,7 +370,19 @@ private void run() {
 
 ### 时序图③ · SystemServer.run() 内部时序
 
-SystemServer.runActivityThreadSystemServiceManagerServiceManager① 启动前准备时钟校验 / VM 调优(堆利用率 0.8)主线程优先级 FOREGROUND② Looper.prepareMainLooper()③ System.loadLibrary("android_servers")④ ActivityThread.systemMain()mSystemContext / mSystemUiContext⑤ new SystemServiceManager(ctx)+ LocalServices 注册startBootstrapServices⑥ startService(Lifecycle)：AMS、PowerMS、PMS…⑦ addService(name, binder)服务注册进 Binder 大总管startCoreServicesstartOtherServices（100+）+ startApexServices⑧ AMS.systemReady() → 逐个回调service.systemReady()（boot phase 收尾）⑨ Looper.loop()主线程进入消息循环，永不返回任何阶段抛异常 → run() 直接上抛 → system_server 崩溃 → zygote 检测到后自杀 → init 重启 zygote → 整机软重启这就是为什么 framework 层的服务 crash 常常表现为"手机重启"
+<div class="dg-card dg-seq">
+<div class="dg-head">SystemServer.runActivityThreadSystemServiceManagerServiceManager</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">启动前准备时钟校验 / VM 调优(堆利用率 0.8)主线程优先级 FOREGROUND</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">Looper.prepareMainLooper()</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">System.loadLibrary("android_servers")</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">ActivityThread.systemMain()mSystemContext / mSystemUiContext</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">new SystemServiceManager(ctx)+ LocalServices 注册startBootstrapServices</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">startService(Lifecycle)：AMS、PowerMS、PMS…</div></li>
+<li><span class="dg-num">07</span><div class="dg-text">addService(name, binder)服务注册进 Binder 大总管startCoreServicesstartOtherServices（100+）+ startApexServices</div></li>
+<li><span class="dg-num">08</span><div class="dg-text">AMS.systemReady() → 逐个回调service.systemReady()（boot phase 收尾）</div></li>
+<li><span class="dg-num">09</span><div class="dg-text">Looper.loop()主线程进入消息循环，永不返回任何阶段抛异常 → run() 直接上抛 → system_server 崩溃 → zygote 检测到后自杀 → init 重启 zygote → 整机软重启这就是为什么 framework 层的服务 crash 常常表现为"手机重启"</div></li>
+</ol></div>
 
 图 3 · SystemServer.run() 内部时序：准备环境 → 创建 Context → 三阶段拉起服务 → Looper.loop() 常驻
 

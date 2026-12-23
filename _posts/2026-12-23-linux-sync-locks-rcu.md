@@ -156,7 +156,17 @@ for_each_possible_cpu(cpu)
 
 内核大量数据结构是"读爆炸多、写很少"（路由表、dentry 树、模块列表）。加锁再便宜也是开销——RCU（Read-Copy-Update）直接让**读侧零锁零原子零内存屏障**：
 
-读者（无限并发，零开销）rcu_read_lock(); /* 禁抢占而已 */p = rcu_dereference(ptr);rcu_read_unlock();写者（复制-修改-换指针）new = copy(old); modify(new);rcu_assign_pointer(ptr, new);旧副本不急着删 → 等宽限期宽限期（grace period）：等所有"存量读者"都离开读者要么还在读旧副本（安全，它看得见），要么已退出且之后只会看到新副本宽限期过后 → 旧副本再无人引用 → call_rcu() 安全释放内存代价：写者要复制 + 等待；读者无感知 —— 读多写少的终极答案
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">读者（无限并发，零开销）rcu_read_lock(); /* 禁抢占而已 */p = rcu_dereference(ptr);rcu_read_unlock();写者（复制-修改-换指针）new = copy(old); modify(new);rcu_assign_pointer(ptr, new);旧副本不急着删</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">等宽限期宽限期（grace period）：等所有"存量读者"都离开读者要么还在读旧副本（安全，它看得见），要么已退出且之后只会看到新副本宽限期过后</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">旧副本再无人引用</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">call_rcu() 安全释放内存代价：写者要复制 + 等待；读者无感知 —— 读多写少的终极答案</div>
+</div>
+</div>
 
 图 8-1：RCU 三幕剧——读者直读、写者换指针、宽限期后回收
 

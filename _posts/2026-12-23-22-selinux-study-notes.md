@@ -55,7 +55,15 @@ seapp_contexts · mac_permissions.xml · file_contexts · avc denied 排查　·
 
 内核机制SELinux 不是给系统调用打补丁，而是借助 **LSM（Linux Security Modules）框架**：内核在每个敏感操作的关键路径上预埋了钩子函数（`security_file_open`、`security_inode_permission`、`security_socket_create`、`security_binder_transfer_file`……），SELinux 作为其中一个"安全模块"注册了自己的实现。所以判定发生在**内核里、系统调用返回之前**，与 App 是 Java 还是 native 无关。
 
-App 进程发起 syscallopen("/data/xxx") / socket() / binderVFS / 协议栈通用逻辑先过传统 DAC（uid/gid/权限位）LSM 钩子security_file_open() 等调用点SELinux 模块avc_has_perm(scontext, tcontext, tclass, perm)AVC 缓存（Access Vector Cache）最近判定结果的哈希表，热路径免查策略安全策略库（内核中的 sepolicy）init 第二阶段加载，加载后 sealedALLOW：写入 AVC 缓存并放行syscall 正常返回DENIED：avc_audit 打日志enforcing → 返回 EACCES 拒绝permissive → 只记日志不拦截查缓存未命中allow无 allow 规则
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">App 进程发起 syscallopen("/data/xxx") / socket() / binderVFS / 协议栈通用逻辑先过传统 DAC（uid/gid/权限位）LSM 钩子security_file_open() 等调用点SELinux 模块avc_has_perm(scontext, tcontext, tclass, perm)AVC 缓存（Access Vector Cache）最近判定结果的哈希表，热路径免查策略安全策略库（内核中的 sepolicy）init 第二阶段加载，加载后 sealedALLOW：写入 AVC 缓存并放行syscall 正常返回DENIED：avc_audit 打日志enforcing</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">返回 EACCES 拒绝permissive</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">只记日志不拦截查缓存未命中allow无 allow 规则</div>
+</div>
+</div>
 
 图 1 · 内核侧判定流程：DAC 先行，LSM 钩子进入 SELinux，AVC 缓存命中则免查策略，无规则 → denied + avc 日志
 
@@ -258,7 +266,25 @@ service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote --start-s
 
 而 zygote **fork 出来的 App 子进程**才走 seapp_contexts 那套逻辑：native 层 `Zygote.cpp → SpecializeCommon()` 里调用 `SetSELinuxContext()`，最终落到 libselinux 的 `selinux_android_setcontext(uid, isSystemServer, seinfo, pkgname)` 完成域切换。AMS 在发起 `Process.start` 时已经把 uid、gids、seinfo、包名一起传下来了。
 
-initdomain: u:r:init:s0zygoteseclabel u:r:zygote:s0App 子进程nativeForkAndSpecializeSpecializeCommon()SetSELinuxContext()输入三要素：uid（user=_app）· seinfo · 包名 nameselinux_android_setcontext()mac_permissions.xmlAPK 签名 → seinfo@PLATFORM 签名 → "platform"第三方签名 → "default"seapp_contextsuser=_app isPrivApp=true → priv_appuser=_app seinfo=platform → platform_appminTargetSdkVersion=34 → untrusted_app输出：domain + type + level(MCS)seapp_context_lookup()u:r:untrusted_app:s0:c512,c768setcon() 写 /proc/self/attr/currentApp 正式运行untrusted_app 域 · 受 TE 约束init.rc seclabelAMS: Process.start提供 seinfo返回 domain/type/level → 子进程切换上下文
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">initdomain: u:r:init:s0zygoteseclabel u:r:zygote:s0App 子进程nativeForkAndSpecializeSpecializeCommon()SetSELinuxContext()输入三要素：uid（user=_app）· seinfo · 包名 nameselinux_android_setcontext()mac_permissions.xmlAPK 签名</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">seinfo@PLATFORM 签名</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">"platform"第三方签名</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">"default"seapp_contextsuser=_app isPrivApp=true</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">priv_appuser=_app seinfo=platform</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">platform_appminTargetSdkVersion=34</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">untrusted_app输出：domain + type + level(MCS)seapp_context_lookup()u:r:untrusted_app:s0:c512,c768setcon() 写 /proc/self/attr/currentApp 正式运行untrusted_app 域 · 受 TE 约束init.rc seclabelAMS: Process.start提供 seinfo返回 domain/type/level</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">子进程切换上下文</div>
+</div>
+</div>
 
 图 2 · 进程标签分配链：zygote 本身用 seclabel 定域；App 子进程由 uid/seinfo/包名 经 seapp_contexts 查表换域
 

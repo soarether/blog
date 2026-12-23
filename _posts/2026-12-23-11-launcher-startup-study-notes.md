@@ -453,15 +453,55 @@ protected void onCreate(Bundle savedInstanceState) {
 
 ## 08 完整时序图
 
-SystemServermain 线程system_serverAMS · ATMS · WMS · ProcessListZygoterunSelectLoopLauncher 进程com.android.launcher3A. 系统触发：建 Task（进程尚不存在）B. fork 进程C. 进程初始化 + 下发 Activity 事务① mActivityManagerService.systemReady(goingCallback)② mAtmInternal.startHomeOnAllDisplays(uid, "systemReady")AMS 经 LocalServices 调 ATMS 本地接口，进入 WM 侧③ RootWindowContainer.startHomeOnTaskDisplayArea()getHomeIntent() [CATEGORY_HOME] → resolveHomeActivity() [PMS 解析 launcher3]④ ActivityStartController.startHomeActivity()getOrCreateRootHomeTask() → obtainStarter(intent, "startHomeActivity").execute()⑤ ActivityStarter: executeRequest → startActivityInnernew ActivityRecord → 落入 root home task（ACTIVITY_TYPE_HOME）⑥ resumeFocusedTasksTopActivities → Task.
-resumeTopActivityUncheckedLockedstartSpecificActivity(): r.attachedToProcess()==false → mService.startProcessAsync()⑦ ATMS.startProcessAsync [H 消息] → AMS.startProcessLockedProcessList: entryPoint="android.app.ActivityThread"，mPendingStarts[startSeq]=app⑧ Process.start(...) → 写 /dev/socket/zygote（USAP 优先）⑨ ZygoteConnection: forkAndSpecialize()fork 返回两次；父进程继续 runSelectLoop()⑩ 子进程: RuntimeInit.zygoteInit → 反射 ActivityThread.main()Looper.prepareMainLooper → Looper.loop()⑪ attachApplication(mAppThread, startSeq) [Binder → system_server]⑫ attachApplicationLocked: mPendingStarts[startSeq] 找回 ProcessRecord → makeActive⑬ thread.bindApplication(processName, appInfo, providers, ...) → H.BIND_APPLICATION客户端 handleBindApplication: setArgV0("com.android.launcher3") → 装 provider → Application.onCreate⑭ mAtmInternal.attachApplication(startSeq) → Supervisor.
-attachApplication⑮ realStartActivityLocked(): 构造 LaunchActivityItem + ResumeActivityItem⑯ scheduleTransactionItems(IApplicationThread, [Launch, Resume]) [Binder]⑰ TransactionExecutor.executeLaunchActivityItem → performLaunchActivity → Launcher.onCreate()ResumeActivityItem → handleResumeActivity → onResume()⑱ 事务完成：Activity 进入 RESUMED，首帧渲染（桌面可见）关键认知：Launcher 与普通 App 的冷启动路径完全一致 —— 唯一的区别是"调用者"为 systemReady，Intent 带 CATEGORY_HOME⑧⑨ 之间若 10s 无回音触发 PROC_START_TIMEOUT；⑬ 若 15s 无回音触发 BIND_APPLICATION_TIMEOUT（main 分支新增软/硬双超时）
+<div class="dg-card dg-seq">
+<div class="dg-head">SystemServermain 线程system_serverAMS · ATMS · WMS · ProcessListZygoterunSelectLoopLauncher 进程com.android.launcher3A. 系统触发：建 Task（进程尚不存在）B. fork 进程C. 进程初始化 + 下发 Activity 事务</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">mActivityManagerService.systemReady(goingCallback)</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">mAtmInternal.startHomeOnAllDisplays(uid, "systemReady")AMS 经 LocalServices 调 ATMS 本地接口，进入 WM 侧</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">RootWindowContainer.startHomeOnTaskDisplayArea()getHomeIntent() [CATEGORY_HOME] → resolveHomeActivity() [PMS 解析 launcher3]</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">ActivityStartController.startHomeActivity()getOrCreateRootHomeTask() → obtainStarter(intent, "startHomeActivity").execute()</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">ActivityStarter: executeRequest → startActivityInnernew ActivityRecord → 落入 root home task（ACTIVITY_TYPE_HOME）</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">resumeFocusedTasksTopActivities → Task.resumeTopActivityUncheckedLockedstartSpecificActivity(): r.attachedToProcess()==false → mService.startProcessAsync()</div></li>
+<li><span class="dg-num">07</span><div class="dg-text">ATMS.startProcessAsync [H 消息] → AMS.startProcessLockedProcessList: entryPoint="android.app.ActivityThread"，mPendingStarts[startSeq]=app</div></li>
+<li><span class="dg-num">08</span><div class="dg-text">Process.start(...) → 写 /dev/socket/zygote（USAP 优先）</div></li>
+<li><span class="dg-num">09</span><div class="dg-text">ZygoteConnection: forkAndSpecialize()fork 返回两次；父进程继续 runSelectLoop()</div></li>
+<li><span class="dg-num">10</span><div class="dg-text">子进程: RuntimeInit.zygoteInit → 反射 ActivityThread.main()Looper.prepareMainLooper → Looper.loop()</div></li>
+<li><span class="dg-num">11</span><div class="dg-text">attachApplication(mAppThread, startSeq) [Binder → system_server]</div></li>
+<li><span class="dg-num">12</span><div class="dg-text">attachApplicationLocked: mPendingStarts[startSeq] 找回 ProcessRecord → makeActive</div></li>
+<li><span class="dg-num">13</span><div class="dg-text">thread.bindApplication(processName, appInfo, providers, ...) → H.BIND_APPLICATION客户端 handleBindApplication: setArgV0("com.android.launcher3") → 装 provider → Application.onCreate</div></li>
+<li><span class="dg-num">14</span><div class="dg-text">mAtmInternal.attachApplication(startSeq) → Supervisor.attachApplication</div></li>
+<li><span class="dg-num">15</span><div class="dg-text">realStartActivityLocked(): 构造 LaunchActivityItem + ResumeActivityItem</div></li>
+<li><span class="dg-num">16</span><div class="dg-text">scheduleTransactionItems(IApplicationThread, [Launch, Resume]) [Binder]</div></li>
+<li><span class="dg-num">17</span><div class="dg-text">TransactionExecutor.executeLaunchActivityItem → performLaunchActivity → Launcher.onCreate()ResumeActivityItem → handleResumeActivity → onResume()</div></li>
+<li><span class="dg-num">18</span><div class="dg-text">事务完成：Activity 进入 RESUMED，首帧渲染（桌面可见）关键认知：Launcher 与普通 App 的冷启动路径完全一致 —— 唯一的区别是"调用者"为 systemReady，Intent 带 CATEGORY_HOME⑧⑨ 之间若 10s 无回音触发 PROC_START_TIMEOUT；⑬ 若 15s 无回音触发 BIND_APPLICATION_TIMEOUT（main 分支新增软/硬双超时）</div></li>
+</ol></div>
+
 
 图 2 · Launcher 进程启动完整时序（A 系统触发 → B fork → C 初始化与事务下发）
 
 ### 事务的客户端视角
 
-system_server · ClientTransactionListenerscheduleTransactionItems(thread, LaunchActivityItem, ResumeActivityItem)Binder 跨进程 → IApplicationThread.scheduleTransactionLauncher 主线程 · H.EXECUTE_TRANSACTIONTransactionExecutor.execute(transaction)先执行再推进executeCallbacks()LaunchActivityItem.execute()→ handleLaunchActivity→ performLaunchActivity→ Launcher.onCreate()executeLifecycleState()目标状态 RESUMED→ ResumeActivityItem.execute()→ handleResumeActivity→ Launcher.onResume() + 首帧事务保证顺序：必然先 onCreate 后 onResume；Binder 失败时 system_server 侧按 launchFailed 标记杀进程重试，第二次仍失败 → proc.appDied("2nd-crash")，Activity finish
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">system_server · ClientTransactionListenerscheduleTransactionItems(thread, LaunchActivityItem, ResumeActivityItem)Binder 跨进程</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">IApplicationThread.scheduleTransactionLauncher 主线程 · H.EXECUTE_TRANSACTIONTransactionExecutor.execute(transaction)先执行再推进executeCallbacks()LaunchActivityItem.execute()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">handleLaunchActivity</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">performLaunchActivity</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">Launcher.onCreate()executeLifecycleState()目标状态 RESUMED</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ResumeActivityItem.execute()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">handleResumeActivity</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">Launcher.onResume() + 首帧事务保证顺序：必然先 onCreate 后 onResume；Binder 失败时 system_server 侧按 launchFailed 标记杀进程重试，第二次仍失败</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">proc.appDied("2nd-crash")，Activity finish</div>
+</div>
+</div>
 
 图 3 · ClientTransaction 两段式执行：回调（创建 Activity）+ 生命周期状态（推进到 RESUMED）
 

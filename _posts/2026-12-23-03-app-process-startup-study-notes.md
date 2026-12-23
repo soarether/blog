@@ -25,7 +25,13 @@ ProcessList.startProcessLocked() → Process.start() → ZygoteProcess.start() �
 
 一句话总览 App 进程不是 `exec` 出来的，而是 system_server 通过本地 socket 向 zygote 发一条文本命令，zygote **fork 自己**并在子进程里"特化"（改 uid/gid、挂 seccomp、关继承 fd），子进程从 `android.app.ActivityThread.main()` 继续跑，再反向 Binder `attachApplication` 回 system_server 完成"户口登记"，最后 AMS 把积压的 activity / service / broadcast 一次性投递给新进程。
 
-AMSsystem_serverZygoteProcesssystem_server 内zygoteZygoteServerApp 子进程fork 出来的新进程ActivityThread子进程主线程① 请求② fork 与特化③ 绑定与调度startProcessLocked() → startProcess()写 /dev/socket/zygote：argc + 参数文本runSelectLoop() poll 唤醒 → processCommand()fork()：一次调用，父子各返回一次entryPoint = android.app.ActivityThread特化：setuid/gid · seccomp · 关 zygote fd特化 + prepareMainLooper()attach(false) → attachApplication(mAppThread, startSeq)thread.bindApplication(processName, appInfo, providers, …)handleBindApplication()finishAttach：scheduleLaunchActivity() 拉起首个 Activityzygote 本身只回写 pid 给 system_server，此后不再参与该进程的生命周期
+<div class="dg-card dg-seq">
+<div class="dg-head">AMSsystem_serverZygoteProcesssystem_server 内zygoteZygoteServerApp 子进程fork 出来的新进程ActivityThread子进程主线程</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">请求</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">fork 与特化</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">绑定与调度startProcessLocked() → startProcess()写 /dev/socket/zygote：argc + 参数文本runSelectLoop() poll 唤醒 → processCommand()fork()：一次调用，父子各返回一次entryPoint = android.app.ActivityThread特化：setuid/gid · seccomp · 关 zygote fd特化 + prepareMainLooper()attach(false) → attachApplication(mAppThread, startSeq)thread.bindApplication(processName, appInfo, providers, …)handleBindApplication()finishAttach：scheduleLaunchActivity() 拉起首个 Activityzygote 本身只回写 pid 给 system_server，此后不再参与该进程的生命周期</div></li>
+</ol></div>
 
 图 0 · App 进程启动全链路：请求（蓝）→ fork 与特化（绿/橙）→ 反向 Binder 绑定（红）→ 组件调度
 
@@ -180,7 +186,23 @@ if (result.pid < 0) { throw new ZygoteStartFailedEx("fork() failed"); }
 
 ### 时序图①：从 AMS 到子进程入口
 
-AMSZygoteProcesszygoteApp 子进程Process.start(entryPoint, uid, gids, …)startViaZygote()：组装 --setuid/--setgid/… 参数写 socket："argc\\n--setuid=10xxx\\n…"；阻塞读 pidrunSelectLoop() poll 返回 → processCommand()常规路径：Zygote.forkSimpleApps()（连续 fork）兜底路径：Zygote.forkAndSpecialize()fork() 返回两次：父拿 pid，子 pid==0native 特化：setuid · seInfo · seccomp · 关 fd子进程特化closeSocket() · 双端 zygote fd 已被 dup2 成 /dev/nullhandleChildProc()：清尾zygoteInit() → RuntimeInit 反射 findStaticMain()（父进程）回写子 pid → readInt() 解除阻塞ProcessStartResult{pid} → handleProcessStartedLocked 回填 ProcessRecord返回 Runnable → caller.run()沿调用栈返回到 ZygoteInit.main() 后才执行 → ActivityThread.main()
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">AMSZygoteProcesszygoteApp 子进程Process.start(entryPoint, uid, gids, …)startViaZygote()：组装 --setuid/--setgid/… 参数写 socket："argc\\n--setuid=10xxx\\n…"；阻塞读 pidrunSelectLoop() poll 返回</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">processCommand()常规路径：Zygote.forkSimpleApps()（连续 fork）兜底路径：Zygote.forkAndSpecialize()fork() 返回两次：父拿 pid，子 pid==0native 特化：setuid · seInfo · seccomp · 关 fd子进程特化closeSocket() · 双端 zygote fd 已被 dup2 成 /dev/nullhandleChildProc()：清尾zygoteInit()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">RuntimeInit 反射 findStaticMain()（父进程）回写子 pid</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">readInt() 解除阻塞ProcessStartResult{pid}</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">handleProcessStartedLocked 回填 ProcessRecord返回 Runnable</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">caller.run()沿调用栈返回到 ZygoteInit.main() 后才执行</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ActivityThread.main()</div>
+</div>
+</div>
 
 图 1 · 请求侧完整链路：注意"Runnable 一路 return 到 ZygoteInit.main 再 run()"的设计——子进程不会在 fork 现场执行应用代码
 
@@ -509,7 +531,19 @@ if (badApp) {
 
 ### 时序图②：attach 与 bindApplication
 
-ActivityThread 主线程AMSH（主线程 Handler）Looper.prepareMainLooper() → attach(false, startSeq)attachApplication(mAppThread, startSeq)attachApplicationLocked()：pid/uid/startSeq 对账 + 记账挂 BIND_APPLICATION_TIMEOUT soft(15s) → hard 定时器thread.bindApplication(processName, appInfo, providers, …)handleBindApplication()：setArgV0 · LoadedApk · ConfigurationContextImpl.createAppContext() · makeApplication()installContentProviders() → publishContentProviders()Instrumentation.callApplicationOnCreate(app)bind 返回后：finishAttachApplicationInner()（AMS 侧）scheduleLaunchActivity() / scheduleCreateService()H 收到 LAUNCH_ACTIVITY 等消息handleLaunchActivity() → 首个 Activity 开始生命周期全程运行在 App 主线程：bindApplication 是同步 Binder，任何一步卡死都会吃掉 15s 超时预算
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">ActivityThread 主线程AMSH（主线程 Handler）Looper.prepareMainLooper()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">attach(false, startSeq)attachApplication(mAppThread, startSeq)attachApplicationLocked()：pid/uid/startSeq 对账 + 记账挂 BIND_APPLICATION_TIMEOUT soft(15s)</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">hard 定时器thread.bindApplication(processName, appInfo, providers, …)handleBindApplication()：setArgV0 · LoadedApk · ConfigurationContextImpl.createAppContext() · makeApplication()installContentProviders()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">publishContentProviders()Instrumentation.callApplicationOnCreate(app)bind 返回后：finishAttachApplicationInner()（AMS 侧）scheduleLaunchActivity() / scheduleCreateService()H 收到 LAUNCH_ACTIVITY 等消息handleLaunchActivity()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">首个 Activity 开始生命周期全程运行在 App 主线程：bindApplication 是同步 Binder，任何一步卡死都会吃掉 15s 超时预算</div>
+</div>
+</div>
 
 图 2 · attach → bindApplication → 组件调度：红线反向注册，蓝线 AMS 下发数据，绿线启动后组件投递
 

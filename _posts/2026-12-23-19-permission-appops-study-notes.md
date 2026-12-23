@@ -22,7 +22,7 @@ permalink: /kb/framework/19-permission-appops-study-notes/
 
 一句话概括：**权限解决"这个 App 能不能做这件事"——装的时候算一次基线（normal/signature 直接给），危险权限要用户点一次对话框；AppOps 解决"这个 App 现在实际做了什么、要不要软限制它"——每次敏感操作都要 note/start 一笔，可被系统随时静默降级。**两套机制由 system_server 里的两个服务分别承载。
 
-PermissionManagerServicegrant/revoke/check 权限状态AppOpsServicenoteOp/startOp 行为审计与软限制PermissionController APK权限对话框 UI + 授权策略 + 持久化App（App 进程内）Context / Activity APIframework API 层PermissionManager / AppOpsManagerrequestPermissions UIcheckSelfPermission / noteOpgrantRuntimePermissionnoteOperation / startOperation
+<div class="dg-card dg-pano"><div class="dg-pano-body">PermissionManagerServicegrant/revoke/check 权限状态AppOpsServicenoteOp/startOp 行为审计与软限制PermissionController APK权限对话框 UI + 授权策略 + 持久化App（App 进程内）Context / Activity APIframework API 层PermissionManager / AppOpsManagerrequestPermissions UIcheckSelfPermission / noteOpgrantRuntimePermissionnoteOperation / startOperation</div></div>
 
 图 0 · 权限子系统的四个角色：两个 system_server 服务 + 一个策略 APK，App 只碰框架 API 层
 
@@ -211,7 +211,19 @@ public final void requestPermissions(String[] permissions, int requestCode, int 
 | 选了"不再询问"（`FLAG_PERMISSION_USER_FIXED`） | false    | 对话框不再弹，引导去设置 |
 | 已被 grant                               | false    | 无需请求         |
 
-App 进程PermissionControllerPermissionManagerServiceAppOpsServiceActivity.requestPermissions() → IPermissionManager过滤已 granted / 未声明，剩余的进入 UI 流程路由到 GrantPermissionsActivity（对话框）用户点「允许」grantRuntimePermission(pkg, perm, userId)grantRuntimePermissionInternalenforce GRANT_RUNTIME_PERMISSIONSSYSTEM_FIXED / POLICY_FIXED / restricted 检查UidPermissionState.grantPermission()内存授权位翻转 + flags 更新onPermissionGranted 回调 → PermissionController 持久化onActivityResult → onRequestPermissionsResult()后续第一次真正用相机/定位：noteOp(OP_CAMERA / OP_FINE_LOCATION)AppOps 记录访问时间；若模式非 ALLOWED → 静默失败
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">App 进程PermissionControllerPermissionManagerServiceAppOpsServiceActivity.requestPermissions()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">IPermissionManager过滤已 granted / 未声明，剩余的进入 UI 流程路由到 GrantPermissionsActivity（对话框）用户点「允许」grantRuntimePermission(pkg, perm, userId)grantRuntimePermissionInternalenforce GRANT_RUNTIME_PERMISSIONSSYSTEM_FIXED / POLICY_FIXED / restricted 检查UidPermissionState.grantPermission()内存授权位翻转 + flags 更新onPermissionGranted 回调</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">PermissionController 持久化onActivityResult</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">onRequestPermissionsResult()后续第一次真正用相机/定位：noteOp(OP_CAMERA / OP_FINE_LOCATION)AppOps 记录访问时间；若模式非 ALLOWED</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">静默失败</div>
+</div>
+</div>
 
 图 1 · 运行时权限授予时序：system_server 只做状态机与校验，UI/策略/持久化都在 PermissionController
 

@@ -280,7 +280,7 @@ Parcel 没有 schema，读写靠**约定**对齐。生成代码保证了这一�
 
 把 ③ 的 Proxy 代码和驱动串起来，一次同步调用的完整时序如下（native 驱动部分只画接口，细节见 11 号笔记）：
 
-客户端线程Proxy.getVibratorIds()Binder 驱动/dev/binder服务端 Binder 线程池Binder.sBinderThreads 默认 16 条writeInterfaceToken打包参数到 _datamRemote.transact(code, _data, _reply, 0)ioctl(BINDER_WRITE_READ)：拷入 1MB 共享缓冲区从线程池取空闲线程，BR_TRANSACTIONexecTransact(code, dataObj,replyObj, flags) :1343JNI 入口（android_util_Binder.cpp）Stub.onTransact → 业务方法writeNoException + 返回值写入 reply ParcelBR_REPLY，驱动把 reply 拷回客户端缓冲区transact() 解除阻塞readException + 拆返回值recycle() 归还包裹池oneway 时：无 ⑧⑨ 的等待回路，reply=null，服务端异常不回传
+<div class="dg-card dg-pano"><div class="dg-pano-body">客户端线程Proxy.getVibratorIds()Binder 驱动/dev/binder服务端 Binder 线程池Binder.sBinderThreads 默认 16 条writeInterfaceToken打包参数到 _datamRemote.transact(code, _data, _reply, 0)ioctl(BINDER_WRITE_READ)：拷入 1MB 共享缓冲区从线程池取空闲线程，BR_TRANSACTIONexecTransact(code, dataObj,replyObj, flags) :1343JNI 入口（android_util_Binder.cpp）Stub.onTransact <span class="dg-arrow">→</span> 业务方法writeNoException + 返回值写入 reply ParcelBR_REPLY，驱动把 reply 拷回客户端缓冲区transact() 解除阻塞readException + 拆返回值recycle() 归还包裹池oneway 时：无 <br>⑧<br>⑨ 的等待回路，reply=null，服务端异常不回传</div></div>
 
 图 2 · 同步 Binder 调用全时序：transact 阻塞点在驱动，真正的 Java 业务在服务端 Binder 线程池里执行
 

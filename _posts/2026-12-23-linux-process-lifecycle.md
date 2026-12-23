@@ -55,7 +55,19 @@ TASK_RUNNINGR 运行/就绪TASK_INTERRUPTIBLES 可中断睡眠TASK_UNINTERRUPTIB
 
 无论进程是自己调用 `exit()`，还是被信号杀死，最终都会汇入内核的同一条清理链路——`do_exit()`。这是《内存管理》教程里"OOM Killer 杀进程"的下半场：
 
-用户态入口（四条路殊途同归）main return → exit(code)　|　任意线程调 exit_group()　|　收到致命信号　|　last thread exitsdo_exit(exit_code)　— 系统调用 exit_group() 进入内核exit_mm()　释放地址空间exit_files() 关闭文件描述符exit_fs() / exit_thread()exit_sem() 等 IPC 清理exit_shm() 分离共享内存exit_signals() 脱离线程组↑ 资源全部归还（对应内存管理教程：mm 引用计数减到 0 才真正回收页表与物理页）exit_notify() → 发 SIGCHLD 给父进程 → 状态置 EXIT_ZOMBIEdo_task_dead() → schedule() 让出 CPU，永不返回，等待 wait() 收尸
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">用户态入口（四条路殊途同归）main return</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">exit(code)　|　任意线程调 exit_group()　|　收到致命信号　|　last thread exitsdo_exit(exit_code)　— 系统调用 exit_group() 进入内核exit_mm()　释放地址空间exit_files() 关闭文件描述符exit_fs() / exit_thread()exit_sem() 等 IPC 清理exit_shm() 分离共享内存exit_signals() 脱离线程组↑ 资源全部归还（对应内存管理教程：mm 引用计数减到 0 才真正回收页表与物理页）exit_notify()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">发 SIGCHLD 给父进程</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">状态置 EXIT_ZOMBIEdo_task_dead()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">schedule() 让出 CPU，永不返回，等待 wait() 收尸</div>
+</div>
+</div>
 
 图 2-1：do_exit() 清理链——资源归还后进程不会立刻消失，而是留成僵尸
 

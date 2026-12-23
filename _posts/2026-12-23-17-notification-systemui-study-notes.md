@@ -23,7 +23,21 @@ NotificationManager.notify → NMS.enqueue → 渠道/重要性 → buzzBeepBlin
 
 一句话概括：**App 调 `NotificationManager.notify()`，经一次 Binder（oneway）把通知塞进 system_server 里的 NotificationManagerService（NMS）；NMS 做准入判定（渠道、开关、限流、DND）、ranker 打重要性、播放"蜂鸣+振动+呼吸灯"三连，然后把结果推给 SystemUI 进程；SystemUI 的 NotifPipeline 决定它是上状态栏、弹横幅（Heads-Up）还是只挂角标。**
 
-App 进程NotificationManagersystem_serverNotificationManagerService + StatusBarManagerServiceSystemUI 进程NotificationListener → NotifPipelinenotify() → enqueueNotificationWithTag()【Binder oneway】WorkerHandler 上执行：准入判定：开关/渠道/限流ranker 线程：assistant 调整NotificationRecord 排序buzzBeepBlinkLocked()INotificationListener.onNotificationPosted()SystemUI 主线程：NotifPipeline 构建/排序HeadsUpCoordinator 判定横幅 / 面板 / 角标IStatusBar 指令：disable / animateExpandNotificationsPanel / showToast …（经 StatusBarManagerService.mBar → CommandQueue；通知本体不走此链）用户点击 → IStatusBarService.onNotificationClick() → NMS mNotificationDelegate蓝=App 请求 · 橙=system_server 内部/指令 · 绿=通知下发 · 红=用户操作回传
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">App 进程NotificationManagersystem_serverNotificationManagerService + StatusBarManagerServiceSystemUI 进程NotificationListener</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">NotifPipelinenotify()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">enqueueNotificationWithTag()【Binder oneway】WorkerHandler 上执行：准入判定：开关/渠道/限流ranker 线程：assistant 调整NotificationRecord 排序buzzBeepBlinkLocked()INotificationListener.onNotificationPosted()SystemUI 主线程：NotifPipeline 构建/排序HeadsUpCoordinator 判定横幅 / 面板 / 角标IStatusBar 指令：disable / animateExpandNotificationsPanel / showToast …（经 StatusBarManagerService.mBar</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">CommandQueue；通知本体不走此链）用户点击</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">IStatusBarService.onNotificationClick()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">NMS mNotificationDelegate蓝=App 请求 · 橙=system_server 内部/指令 · 绿=通知下发 · 红=用户操作回传</div>
+</div>
+</div>
 
 图 1 · 通知跨进程全链路时序：notify 一次 Binder 进 NMS，NMS 在自己的 Handler 上判定/排序/提醒，再经 NotificationListener 下发 SystemUI
 

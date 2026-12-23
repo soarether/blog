@@ -203,7 +203,7 @@ for (Throwable t : suppressedExceptions) {
 
 ## 02 +图解：委派模型树
 
-BootClassLoader（单例）parent = null · 加载 framework.jar / boot.artPathClassLoader（App 主 CL）LoadedApk.mClassLoader · classpath = base.apk + splits插件 ClassLoaderDexClassLoader / InMemoryDexClassLoader业务多 ClassLoader（Tinker 类）每个补丁/插件一个 CL，互不越界② parent.loadClass() 委派② 委派④ 全链 miss 后 findClass()④ 遍历 dexElements向上委派 loadClass（先查缓存）自己 findClass（DexPathList 逐 Element 找）
+<div class="dg-card dg-pano"><div class="dg-pano-body">BootClassLoader（单例）parent = null · 加载 framework.jar / boot.artPathClassLoader（App 主 CL）LoadedApk.mClassLoader · classpath = base.apk + splits插件 ClassLoaderDexClassLoader / InMemoryDexClassLoader业务多 ClassLoader（Tinker 类）每个补丁/插件一个 CL，互不越界<br>② parent.loadClass() 委派<br>② 委派<br>④ 全链 miss 后 findClass()<br>④ 遍历 dexElements向上委派 loadClass（先查缓存）自己 findClass（DexPathList 逐 Element 找）</div></div>
 
 图 1 · 双亲委派树：任何 loadClass 先沿蓝箭头上行，全链 miss 后才沿绿箭头下行各自 findClass；插件 CL 的 parent 按流派可指向宿主 PathClassLoader 或直接 BootClassLoader
 
@@ -335,7 +335,14 @@ public Class<?> findClass(String name, List<Throwable> suppressed) {
 
 整篇笔记最重要的一行`dexElements` 是普通数组、顺序遍历、先命中先返回。**把修复后的 dex 的 Element 插到数组头部，同名类就永远先从补丁里 define**——QZone 超级补丁、腾讯 Tinker、美团的 Robust 之外的类注入方案，地基全在这。而写入时机必须在"用户还没触发该类加载"之前，否则 `findLoadedClass` 命中旧类，一切白搭。
 
-BaseDexClassLoader.findClass(name)parent 委派失败后走到这里① sharedLibraryLoadersuses-library 共享库 loader 数组逐个 loader.loadClass()② pathList.findClass()for (Element e : dexElements)e.findClass → DexFile(native)③ sharedLibraryLoadersAfterOEM 注入、排在 pathList 之后逐个 loader.loadClass()Element[0] 补丁dex热修复插入位Element[1] base.apkclasses.dexElement[2] split.apkfeature 分包④ throw ClassNotFoundExceptionsuppressed 异常合并进 CNFE有共享库先查命中即 return（前置）全 miss
+<div class="dg-card dg-seq">
+<div class="dg-head">BaseDexClassLoader.findClass(name)parent 委派失败后走到这里</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">sharedLibraryLoadersuses-library 共享库 loader 数组逐个 loader.loadClass()</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">pathList.findClass()for (Element e : dexElements)e.findClass → DexFile(native)</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">sharedLibraryLoadersAfterOEM 注入、排在 pathList 之后逐个 loader.loadClass()Element[0] 补丁dex热修复插入位Element[1] base.apkclasses.dexElement[2] split.apkfeature 分包</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">throw ClassNotFoundExceptionsuppressed 异常合并进 CNFE有共享库先查命中即 return（前置）全 miss</div></li>
+</ol></div>
 
 图 2 · BaseDexClassLoader.findClass 完整查找顺序：共享库（前）→ DexPathList 逐 Element → 共享库（后）→ 抛 CNFE；Element[0] 的"前置位"正是热修复注入点
 

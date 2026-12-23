@@ -76,7 +76,7 @@ static const Filter kDefaultCompilerFilter = kSpeed;
 4. ProfileSaver 异步把热点签名写入本地 profile（`/data/misc/profiles/cur/...`）。
 5. 设备空闲时 background dexopt 读 profile → 产出新 OAT → 下次进程启动直接用 AOT 代码，JIT 计数清零重来。
 
-APKclasses.dex + 内置 profile安装期 dex2oat / artdverify + speed-profile.vdex + .odex(.oat)校验结果 + AOT 热点本机码profile .prof 文件安装期合并的内置/云端 profileApp 进程（zygote fork）解释执行 / nterp热点计数（hotness）JIT 编译超阈值方法 → JitThreadPooljit code cache本机码 + ProfilingInfoProfileSaver异步落盘本地 profile空闲时 bg dexoptartd 调 dex2oat 重编Cloud Profile（Android 9+）聚合多设备热点，下发新装机安装启动进程：热点方法直接 AOT，其余解释超 optimize 阈值热点签名触发重编更新 odex/profile上报聚合下次安装/更新时下发
+<div class="dg-card dg-pano"><div class="dg-pano-body">APKclasses.dex + 内置 profile安装期 dex2oat / artdverify + speed-profile.vdex + .odex(.oat)校验结果 + AOT 热点本机码profile .prof 文件安装期合并的内置/云端 profileApp 进程（zygote fork）解释执行 / nterp热点计数（hotness）JIT 编译超阈值方法 <span class="dg-arrow">→</span> JitThreadPooljit code cache本机码 + ProfilingInfoProfileSaver异步落盘本地 profile空闲时 bg dexoptartd 调 dex2oat 重编Cloud Profile（Android 9+）聚合多设备热点，下发新装机安装启动进程：热点方法直接 AOT，其余解释超 optimize 阈值热点签名触发重编更新 odex/profile上报聚合下次安装/更新时下发</div></div>
 
 图 1 · 混合编译生命周期：安装期 verify+profile AOT → 运行期解释/JIT → ProfileSaver 落盘 → 空闲 bg dexopt 固化 → cloud profile 反哺新装机
 
@@ -405,7 +405,16 @@ Suspending all threads took: 8.512ms   // ← 出现这行说明暂停超预期�
 
 读法：`paused XXXus` 是所有暂停点之和（健康值 <1ms）；`total` 是整轮时长（并发，不阻塞业务）；频繁出现 `Suspending all threads took` 毫秒级，通常是某个线程在临界区（JNI Critical / 同步块绑卡）不配合挂起。
 
-Mutator（业务线程）Heap 触发器CC 收集线程（RunPhases）分配使堆量超 concurrent_start_bytes_RequestConcurrentGC（kGcCauseBackground）① InitializePhase② GrayDirtyImmune(并发)短暂 STW：③ FlipThreadRoots（亚毫秒）④ CopyingPhase（并发）evacuate region读引用走 Baker 读屏障：遇 from-space 对象 → 自救式拉黑+复制⑤ ReclaimPhase + ⑥ FinishGC 完成：from-space 整块回收，logcat 打印 freed/paused 统计■ 红色窄带 = 全局暂停窗口（全部亚毫秒级）
+<div class="dg-card dg-seq">
+<div class="dg-head">Mutator（业务线程）Heap 触发器CC 收集线程（RunPhases）分配使堆量超 concurrent_start_bytes_RequestConcurrentGC（kGcCauseBackground）</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">InitializePhase</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">GrayDirtyImmune(并发)短暂 STW：</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">FlipThreadRoots（亚毫秒）</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">CopyingPhase（并发）evacuate region读引用走 Baker 读屏障：遇 from-space 对象 → 自救式拉黑+复制</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">ReclaimPhase +</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">FinishGC 完成：from-space 整块回收，logcat 打印 freed/paused 统计■ 红色窄带 = 全局暂停窗口（全部亚毫秒级）</div></li>
+</ol></div>
 
 图 2 · Concurrent Copying GC 并发阶段时序：全程仅 FlipThreadRoots 等几个亚毫秒暂停，并发期靠读屏障保证三色不变式
 

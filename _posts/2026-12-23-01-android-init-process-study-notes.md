@@ -25,7 +25,13 @@ kernel_init → FirstStageMain → SetupSelinux → SecondStageMain → init.rc 
 
 整个启动过程可以拆成 **内核交接 → 三个阶段自我重生 → rc 脚本驱动 → 常驻守护** 四段。关键是理解 **exec 只换进程映像、不换 PID**：从内核 fork 出 1 号进程开始，到解析 rc、拉起 zygote、再到设备关机，一直是同一个 PID 1。
 
-Linux 内核kernel_init()① FirstStageMainramdisk /init · 挂载② SetupSelinux策略 + 域切换③ SecondStageMain属性 / epoll / rc服务与 Java 世界ueventd · servicemanager · zygoteexecvexecvfork+execv同一个 PID 1：argv[1] = 空 → "selinux_setup" → "second_stage"三次进入 main()，但进程号、父进程（PID 0 / swapper）、/proc/1 从未改变；第三次之后永不返回
+<div class="dg-card dg-seq">
+<div class="dg-head">Linux 内核kernel_init()</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">FirstStageMainramdisk /init · 挂载</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">SetupSelinux策略 + 域切换</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">SecondStageMain属性 / epoll / rc服务与 Java 世界ueventd · servicemanager · zygoteexecvexecvfork+execv同一个 PID 1：argv[1] = 空 → "selinux_setup" → "second_stage"三次进入 main()，但进程号、父进程（PID 0 / swapper）、/proc/1 从未改变；第三次之后永不返回</div></li>
+</ol></div>
 
 图 0 · init 的三阶段与交接关系（绿色粗箭头 = exec 重生，蓝色箭头 = 创建子进程）
 
@@ -125,7 +131,17 @@ int main(int argc, char** argv) {
 
 下面这张图把「谁调用谁」和「时间顺序」放在一起看：整列生命线属于**同一个进程**，绿色粗箭头是 `execv` 的映像替换，不是 fork。
 
-Linux 内核kernel_init / PID 0/init（ramdisk）FirstStageMain/system/bin/initSetupSelinux/system/bin/initSecondStageMain01run_init_process("/init")PID 1 诞生02mount /dev /proc /sys /sys/fs/selinux03DoFirstStageMount() → /system /vendor 就绪04execv("/system/bin/init", "selinux_setup")换映像不换 PID05ReadPolicy() → LoadSelinuxPolicy(policy)06SelinuxSetEnforcement(); restorecon(init)07execv("/system/bin/init", "second_stage")kernel domain → u:r:init:s008PropertyInit(); SelinuxRestoreContext()09epoll.Open() + signalfd + property_service10LoadBootScripts() → Actions / Services11QueueEventTrigger("early-init"/"init"/"late-init")12while(true) ExecuteOneCommand() + epoll.Wait()三次进入 main()，argv[1] 依次为空 → "selinux_setup" → "second_stage"PID 恒为 1；exec 保留 PID / 打开的文件 / 环境变量，替换为新的进程映像与安全域
+<div class="dg-card dg-seq">
+<div class="dg-head">Linux 内核kernel_init / PID 0/init（ramdisk）FirstStageMain/system/bin/initSetupSelinux/system/bin/initSecondStageMain</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">run_init_process("/init")PID 1 诞生</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">mount /dev /proc /sys /sys/fs/selinux</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">DoFirstStageMount() → /system /vendor 就绪</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">execv("/system/bin/init", "selinux_setup")换映像不换 PID</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">ReadPolicy() → LoadSelinuxPolicy(policy)</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">SelinuxSetEnforcement(); restorecon(init)</div></li>
+<li><span class="dg-num">07</span><div class="dg-text">execv("/system/bin/init", "second_stage")kernel domain → u:r:init:s008PropertyInit(); SelinuxRestoreContext()09epoll.Open() + signalfd + property_service10LoadBootScripts() → Actions / Services11QueueEventTrigger("early-init"/"init"/"late-init")12while(true) ExecuteOneCommand() + epoll.Wait()三次进入 main()，argv[1] 依次为空 → "selinux_setup" → "second_stage"PID 恒为 1；exec 保留 PID / 打开的文件 / 环境变量，替换为新的进程映像与安全域</div></li>
+</ol></div>
 
 图 1 · 三次 exec 重生时序（绿色粗箭头是 execv，紫色回环是本阶段内部调用）
 
@@ -270,8 +286,27 @@ int SetupSelinux(char** argv) {
 
 ### 时序图②：SecondStageMain 初始化时序
 
-SecondStageMain主线程 / PID 1属性系统propertiesSELinux / 内核selabel / signalfdEpoll / 线程epoll + prop threadrc / AM / ServiceListParser + ActionManager01PropertyInit()02CreateSerializedPropertyInfo() + __system_property_area_init()03ProcessKernelCmdline() → PropertyLoadBootDefaults()04SelabelInitialize() + SelinuxRestoreContext()05Epoll epoll; epoll.Open()06InstallSignalFdHandler(epoll) → signalfd(SIGCHLD)07InstallInitNotifier(epoll) → eventfd 唤醒主线程08StartPropertyService(property_fd)09socketpair ×2 + CreateSocket + listen + 2×std::thread（system 专用 + 普通）10SetupMountNamespaces(); InitializeSubcontext()11LoadBootScripts(am, sm) → CreateParser(service / on / import)12ParseConfig(/system/etc/init/hw/init.
-rc) + 递归 import13ParseConfigDir(/system/etc/init, /vendor/etc/init, ...)14ActionManager::AddAction / ServiceList::AddService15QueueBuiltinAction(SetupCgroups / SetKptrRestrict / Snapuserd / KeychordInit ...) + QueueEventTrigger16setpriority(0, 0); while (true) { ... }注意：到这一步为止，只「排队」了 trigger，一条 rc 命令都还没执行所有 command 都要等主循环里的 am.ExecuteOneCommand() 逐条驱动
+<div class="dg-card dg-seq">
+<div class="dg-head">SecondStageMain主线程 / PID 1属性系统propertiesSELinux / 内核selabel / signalfdEpoll / 线程epoll + prop threadrc / AM / ServiceListParser + ActionManager</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">PropertyInit()</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">CreateSerializedPropertyInfo() + __system_property_area_init()</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">ProcessKernelCmdline() → PropertyLoadBootDefaults()</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">SelabelInitialize() + SelinuxRestoreContext()</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">Epoll epoll; epoll.Open()</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">InstallSignalFdHandler(epoll) → signalfd(SIGCHLD)</div></li>
+<li><span class="dg-num">07</span><div class="dg-text">InstallInitNotifier(epoll) → eventfd 唤醒主线程</div></li>
+<li><span class="dg-num">08</span><div class="dg-text">StartPropertyService(property_fd)</div></li>
+<li><span class="dg-num">09</span><div class="dg-text">socketpair ×2 + CreateSocket + listen + 2×std::thread（system 专用 + 普通）</div></li>
+<li><span class="dg-num">10</span><div class="dg-text">SetupMountNamespaces(); InitializeSubcontext()</div></li>
+<li><span class="dg-num">11</span><div class="dg-text">LoadBootScripts(am, sm) → CreateParser(service / on / import)</div></li>
+<li><span class="dg-num">12</span><div class="dg-text">ParseConfig(/system/etc/init/hw/init.rc) + 递归 import</div></li>
+<li><span class="dg-num">13</span><div class="dg-text">ParseConfigDir(/system/etc/init, /vendor/etc/init, ...)</div></li>
+<li><span class="dg-num">14</span><div class="dg-text">ActionManager::AddAction / ServiceList::AddService</div></li>
+<li><span class="dg-num">15</span><div class="dg-text">QueueBuiltinAction(SetupCgroups / SetKptrRestrict / Snapuserd / KeychordInit ...) + QueueEventTrigger</div></li>
+<li><span class="dg-num">16</span><div class="dg-text">setpriority(0, 0); while (true) { ... }注意：到这一步为止，只「排队」了 trigger，一条 rc 命令都还没执行所有 command 都要等主循环里的 am.ExecuteOneCommand() 逐条驱动</div></li>
+</ol></div>
+
 
 图 2 · SecondStageMain 初始化时序（属性服务在独立线程，rc 命令始终在主线程）
 
@@ -585,7 +620,26 @@ early-init*→*init*→*late-init*→*early-fs*→*fs*→*post-fs*→*late-fs*�
 
 ### 时序图③：从 trigger 排队到服务进程启动
 
-init 主循环while(true)ActionManagerevent_queue_.rc Actionson <trigger>ServiceList / Servicedo_start / Start()子进程ueventd / zygote / ...01ExecuteOneCommand() 每轮一条02pop event → CheckEvent() → 命中 Action 入队03"early-init"：write / mkdir / ...04start ueventd / exec_start apexd-bootstrap05fork() → execv("/system/bin/ueventd")06pid_ = pid; init.svc.ueventd = running07wait_for_coldboot_done_action08ueventd 完成 /dev 冷启动 → setprop → PropertyChanged() → WakeMainInitThread()09"init"：start logd / servicemanager / ...10"late-init" → trigger 一串子事件11early-fs → fs → post-fs → late-fs → post-fs-data12on zygote-start：start statsd / netd / zygote13fork + exec app_process64 -Xzygote14ZygoteInit.main() → forkSystemServer()15on boot：class_start hal / core；main 在 nonencrypted16StartIfNotDisabled() → Start() × Ntrigger 只入队，不立即执行；exec / wait_for_prop 会让主循环暂停推进队列至此 init 把接力棒交给 zygote：Java 世界从 ZygoteInit.
+<div class="dg-card dg-seq">
+<div class="dg-head">init 主循环while(true)ActionManagerevent_queue_.rc Actionson &lt;trigger&gt;ServiceList / Servicedo_start / Start()子进程ueventd / zygote / ...</div>
+<ol class="dg-steps">
+<li><span class="dg-num">01</span><div class="dg-text">ExecuteOneCommand() 每轮一条</div></li>
+<li><span class="dg-num">02</span><div class="dg-text">pop event → CheckEvent() → 命中 Action 入队</div></li>
+<li><span class="dg-num">03</span><div class="dg-text">"early-init"：write / mkdir / ...</div></li>
+<li><span class="dg-num">04</span><div class="dg-text">start ueventd / exec_start apexd-bootstrap</div></li>
+<li><span class="dg-num">05</span><div class="dg-text">fork() → execv("/system/bin/ueventd")</div></li>
+<li><span class="dg-num">06</span><div class="dg-text">pid_ = pid; init.svc.ueventd = running</div></li>
+<li><span class="dg-num">07</span><div class="dg-text">wait_for_coldboot_done_action</div></li>
+<li><span class="dg-num">08</span><div class="dg-text">ueventd 完成 /dev 冷启动 → setprop → PropertyChanged() → WakeMainInitThread()</div></li>
+<li><span class="dg-num">09</span><div class="dg-text">"init"：start logd / servicemanager / ...</div></li>
+<li><span class="dg-num">10</span><div class="dg-text">"late-init" → trigger 一串子事件</div></li>
+<li><span class="dg-num">11</span><div class="dg-text">early-fs → fs → post-fs → late-fs → post-fs-data</div></li>
+<li><span class="dg-num">12</span><div class="dg-text">on zygote-start：start statsd / netd / zygote</div></li>
+<li><span class="dg-num">13</span><div class="dg-text">fork + exec app_process64 -Xzygote</div></li>
+<li><span class="dg-num">14</span><div class="dg-text">ZygoteInit.main() → forkSystemServer()</div></li>
+<li><span class="dg-num">15</span><div class="dg-text">on boot：class_start hal / core；main 在 nonencrypted</div></li>
+<li><span class="dg-num">16</span><div class="dg-text">StartIfNotDisabled() → Start() × Ntrigger 只入队，不立即执行；exec / wait_for_prop 会让主循环暂停推进队列至此 init 把接力棒交给 zygote：Java 世界从 ZygoteInit.</div></li>
+</ol></div>
 main() 开始
 
 图 3 · trigger → action → service → 子进程的完整时序
@@ -735,7 +789,39 @@ init 挂了会怎样？ PID 1 在 Linux 里具有特殊地位：它退出会直�
 
 ### 时序图④：运行期的四类消息时序
 
-外部进程adb / system_server属性服务线程property_serviceinit 主循环epoll.Wait()Service / AMStart / Reap / Actions子进程（服务）被守护对象01setprop ctl.start foo / sys.foo=102HandlePropertySet() → QueueControlMessage() + eventfd03epoll.Wait() 返回 → ReapAnyOutstandingChildren()04HandleControlMessages() → DoControlStart() → Start()05fork + execv（foo 启动）06PropertyChanged() → QueuePropertyChange(name, value)07ExecuteOneCommand() → on property:xxx=yyy08进程退出 → SIGCHLD → signalfd 可读09HandleSignalFd() → Service::Reap() → SVC_RESTARTING10HandleProcessActions() 到期 → s->Start() 重启11critical 连崩 4 次 → LOG(FATAL) 触发重启init 永不退出：epoll 的超时时间由「最近一次服务重启时间」决定队列非空 → timeout=0ms 立即再跑一轮；空闲 → 无限等待，直到事件把它叫醒
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">外部进程adb / system_server属性服务线程property_serviceinit 主循环epoll.Wait()Service / AMStart / Reap / Actions子进程（服务）被守护对象01setprop ctl.start foo / sys.foo=102HandlePropertySet()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">QueueControlMessage() + eventfd03epoll.Wait() 返回</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ReapAnyOutstandingChildren()04HandleControlMessages()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">DoControlStart()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">Start()05fork + execv（foo 启动）06PropertyChanged()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">QueuePropertyChange(name, value)07ExecuteOneCommand()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">on property:xxx=yyy08进程退出</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">SIGCHLD</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">signalfd 可读09HandleSignalFd()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">Service::Reap()</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">SVC_RESTARTING10HandleProcessActions() 到期</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">s-&gt;Start() 重启11critical 连崩 4 次</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">LOG(FATAL) 触发重启init 永不退出：epoll 的超时时间由「最近一次服务重启时间」决定队列非空</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">timeout=0ms 立即再跑一轮；空闲</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">无限等待，直到事件把它叫醒</div>
+</div>
+</div>
 
 图 4 · 运行期消息时序：属性、控制消息、SIGCHLD 与自动重启
 

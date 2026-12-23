@@ -60,3 +60,24 @@ div.highlighter-rouge + p,
 p + div.highlighter-rouge {
   margin-top: 0.5rem;
 }
+/* ===== 压扁图示的重绘图卡片 ===== */
+.dg-card{background:#0b1220;border:1px solid rgba(148,163,184,.35);border-radius:8px;padding:16px 18px;margin:1.2rem 0;color:#cbd5e1;font-size:.84rem;line-height:1.75;overflow-x:auto}
+.dg-card .dg-head{font-size:.78rem;color:#94a3b8;letter-spacing:.02em;padding-bottom:10px;margin-bottom:12px;border-bottom:1px dashed rgba(148,163,184,.3);word-break:break-word}
+.dg-card .dg-steps{list-style:none;margin:0;padding:0}
+.dg-card .dg-steps li{position:relative;display:flex;gap:12px;align-items:flex-start;padding:9px 12px;margin:0 0 14px;background:rgba(30,41,59,.55);border-left:3px solid #60a5fa;border-radius:4px}
+.dg-card .dg-steps li:nth-child(3n+2){border-left-color:#34d399}
+.dg-card .dg-steps li:nth-child(3n){border-left-color:#fbbf24}
+.dg-card .dg-steps li:last-child{margin-bottom:0}
+.dg-card .dg-steps li::after{content:"↓";position:absolute;left:14px;bottom:-15px;height:14px;line-height:14px;color:#64748b;font-size:.75rem}
+.dg-card .dg-steps li:last-child::after{display:none}
+.dg-card .dg-num{flex:0 0 auto;min-width:26px;height:22px;line-height:22px;text-align:center;border-radius:4px;background:rgba(96,165,250,.16);color:#93c5fd;font-family:"JetBrains Mono","Fira Code",Consolas,monospace;font-size:.72rem;font-weight:600}
+.dg-card .dg-steps li:nth-child(3n+2) .dg-num{background:rgba(52,211,153,.14);color:#6ee7b7}
+.dg-card .dg-steps li:nth-child(3n) .dg-num{background:rgba(251,191,36,.14);color:#fcd34d}
+.dg-card .dg-text{flex:1 1 auto;word-break:break-word}
+.dg-card .dg-chain{display:flex;flex-direction:column;align-items:stretch}
+.dg-card .dg-node{background:rgba(30,41,59,.55);border:1px solid rgba(148,163,184,.22);border-radius:6px;padding:8px 12px;word-break:break-word}
+.dg-card .dg-down{text-align:center;color:#60a5fa;line-height:1.5;font-size:.85rem}
+.dg-card .dg-phase{display:inline-block;margin:10px 0 8px;padding:2px 10px;border-radius:999px;background:rgba(96,165,250,.14);color:#93c5fd;font-size:.76rem;letter-spacing:.03em}
+.dg-card .dg-phase:first-child{margin-top:0}
+.dg-card .dg-pano-body{word-break:break-word;letter-spacing:.01em}
+.dg-card .dg-arrow{color:#60a5fa;font-weight:600}

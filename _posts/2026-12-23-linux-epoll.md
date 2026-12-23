@@ -413,7 +413,25 @@ EPOLL INTERNALS · fs/eventpoll.c点击图元查看职责
 
 eventpoll 红黑树 epitem 就绪链表 设备等待队列 回调 等待线程 注册入口
 
-struct eventpoll一个 epoll fd 的全部内核状态rbr · 红黑树：全部已注册的 epitemepitem · fd 7rbn + event 掩码epitem · fd 9epitem · fd 12共 N 个，按 (file, fd) 排序rdllist（就绪）fd 7 就绪fd 12 就绪O(1) 入链 / 摘链只放有事件的wqepoll_wait 线程没有事件就睡在这被监听对象的 wait_queuesocket / binder / eventfd 各挂一份socket · sk_sleep 队列eppoll_entry → ep_poll_callback/dev/binder · thread waiteppoll_entry → ep_poll_callbackeventfd · wqheppoll_entry → ep_poll_callback注册时 poll_wait() 把回调挂在这里21epoll_ctl(ADD) → ep_insert：分配 epitem、插红黑树、注册回调2数据到达 → ep_poll_callback：挂进 rdllist、唤醒等待线程3epoll_wait → ep_send_events：取走就绪项、拷到用户态4LT 未读空 → 重新挂回；ET 不做这一步
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">struct eventpoll一个 epoll fd 的全部内核状态rbr · 红黑树：全部已注册的 epitemepitem · fd 7rbn + event 掩码epitem · fd 9epitem · fd 12共 N 个，按 (file, fd) 排序rdllist（就绪）fd 7 就绪fd 12 就绪O(1) 入链 / 摘链只放有事件的wqepoll_wait 线程没有事件就睡在这被监听对象的 wait_queuesocket / binder / eventfd 各挂一份socket · sk_sleep 队列eppoll_entry</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ep_poll_callback/dev/binder · thread waiteppoll_entry</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ep_poll_callbackeventfd · wqheppoll_entry</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ep_poll_callback注册时 poll_wait() 把回调挂在这里21epoll_ctl(ADD)</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ep_insert：分配 epitem、插红黑树、注册回调2数据到达</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ep_poll_callback：挂进 rdllist、唤醒等待线程3epoll_wait</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ep_send_events：取走就绪项、拷到用户态4LT 未读空</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">重新挂回；ET 不做这一步</div>
+</div>
+</div>
 
 **epitem**　一个 fd 对应一个 epitem，它同时在三处出现：红黑树节点 rbn、就绪链节点 rdllink、以及注册到设备等待队列时的回调参数。记住这三个身份，epoll 源码就不再绕。
 

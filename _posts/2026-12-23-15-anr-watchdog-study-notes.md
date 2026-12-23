@@ -263,7 +263,21 @@ private int evaluateCheckerCompletionLocked() {
 // OVERDUE → 正式 Watchdog：收全量 trace → 杀
 ```
 
-Watchdog.run() 主循环每 DEFAULT_TIMEOUT/2（默认 30s）评估一轮scheduleCheckLocked给每个受监护 Handler post 打包任务BinderThreadMonitor + Monitor 对象待点名开工：发狗粮evaluateCheckerCompletionLocked所有 Checker 的最慢状态决定全局状态等最多半周期COMPLETED全部打卡 → 回到循环开头重新喂狗粮吃掉了，循环继续WAITED_HALF（等满一半 = 30s 没打卡）logWatchog(preDump=true)：先收集一次 tracedropbox 标签 "pre_watchdog"，不杀，继续观察OVERDUE（满 60s 还没打卡）describeCheckersLocked 找出是谁卡了logWatchog 收全量 trace + dropbox "watchdog"Process.killProcess(myPid) + System.exit(10)* 调试器连着 → 不杀（debuggerWasConnected）* allowRestart=false → 只记录不杀system_server 死亡 → Zygote 拉起 → framework 重启
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">Watchdog.run() 主循环每 DEFAULT_TIMEOUT/2（默认 30s）评估一轮scheduleCheckLocked给每个受监护 Handler post 打包任务BinderThreadMonitor + Monitor 对象待点名开工：发狗粮evaluateCheckerCompletionLocked所有 Checker 的最慢状态决定全局状态等最多半周期COMPLETED全部打卡</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">回到循环开头重新喂狗粮吃掉了，循环继续WAITED_HALF（等满一半 = 30s 没打卡）logWatchog(preDump=true)：先收集一次 tracedropbox 标签 "pre_watchdog"，不杀，继续观察OVERDUE（满 60s 还没打卡）describeCheckersLocked 找出是谁卡了logWatchog 收全量 trace + dropbox "watchdog"Process.killProcess(myPid) + System.exit(10)* 调试器连着</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">不杀（debuggerWasConnected）* allowRestart=false</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">只记录不杀system_server 死亡</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">Zygote 拉起</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">framework 重启</div>
+</div>
+</div>
 
 图 2 · Watchdog 喂狗循环：COMPLETED 继续转圈；半程超时只记 pre_watchdog；全程超时收 trace 后杀 system_server 自杀重启
 
@@ -444,7 +458,6 @@ Q7 · 前台广播 10s 是"整个广播串行 10s"吗？超时后系统做什么
 `Q8 · 系统偶发重启且 logcat 有 "*** WATCHDOG KILLING SYSTEM PROCESS"，怎么排查？ 三步：① 找 /data/anr/Watchdog_* 文件（或 dropbox system_server_watchdog 条目），看文件里 system_server 段——Watchdog 打印的 subject（describeCheckersLocked 产物）直接点名卡住的 Checker；② 若卡的是 Monitor 类型，看哪个服务的 monitor() 拿不到锁，全局搜这把锁的持有线程，通常是"服务线程同步 binder 到一个拖慢的对端"；③ 交叉 dropbox 里更早的 pre_watchdog 条目（30s 时已预 dump 一次）对比两份 trace，确认卡点是持续同一处还是漂移。若是 crash loop（userdebug），Watchdog 还有 isCrashLoopFound()/breakCrashLoop() 逻辑可从属性里看频次。
  Q9 · 从应用侧视角，ANR 的系统性规避手段有哪些？ 按超时源对症下药：输入 ANR——主线程不做磁盘/网络/重锁操作，重活交给 WorkManager/线程池；binder 耗尽型——oneway 回调（如 onServiceConnected）里也别碰大锁，耗时的 binder 服务实现里用线程池异步化；广播 ANR——onReceive 十秒内干完，异步用 goAsync 但务必 finish()，大批量任务改 JobScheduler/WorkManager；Service ANR——onCreate/onStartCommand 轻量化，前台服务及时 startForeground()；Provider ANR——onCreate 别做 DB 迁移，迁移也异步化。通用兜底：StrictMode 开主线程磁盘/网络检测，dvm_lock_sample/binder_sample 事件流上线监控，在 ANR 发生前就把慢点消掉。
  07调试索引与一页速查 7.1 常用命令 # 1. ANR 现场三件套 adb shell ls -lt /data/anr/ | head # 最新 trace（需 root/debuggable） adb shell dumpsys dropbox --print data_app_anr # App ANR 摘要（含 annotation） adb shell dumpsys dropbox --print system_server_watchdog # Watchdog 条目 adb logcat -b events | grep -i anr # am_anr / am_kill 事件流 # 2. 实时观察超时矩阵 adb shell dumpsys activity constants | grep -iE "service_timeout|broadcast" adb shell dumpsys activity broadcasts | grep -iE "timeout|delivered" adb shell settings get global watchdog_timeout_millis # Watchdog 可调超时 # 3. 手动触发/演练 adb shell am monitor # 挂上 ActivityController，可拦截 ANR/Crash adb bugreport bugreport.zip # 全量：/data/anr + dropbox + dumpsys 一网
-打尽 adb shell dumpsys activity processes | grep -A3 nonresponding # 当前带 ANR 标记的进程 7.2 logcat 事件流：ANR 排查的"黑匣子"标签 tag含义排查价值am_anrANR 发生：进程、组件、annotation、以上系统进程快照确认超时源与肇事 pid，是整条排查链的起点am_kill / am_proc_died进程被杀 / 自然死亡（含 reason）确认静默 ANR 是否真的执行了 killLockeddvm_lock_sampleART 锁竞争采样（持锁者、等待时长、双方栈首行）不用等 ANR 就能发现"谁长期持锁"，ANR 前兆预警binder_sample慢 binder 调用采样（接口、code、耗时）定位拖慢 system_server 的对端调用，是 Watchdog 卡点的前兆watchdog（main log，Slog）WATCHDOG KILLING SYSTEM PROCESS: <subject> 等subject 直接点名卡住的 Checker，配合 Watchdog_* trace 使用7.3 一页速查 要点一句话记忆超时矩阵输入 5s / 前台广播 10s / 后台广播 60s / 前台 Service 20s / 后台 Service 200s / Provider publish 10s，全部 ×HW_TIMEOUT_MULTIPLIER判定链路超时源（Input/AMS 定时消息）→ AMS.
-appNotResponding → AnrHelper（去重 + early dump 抢跑）→ AnrConsumer 串行收 /data/anr trace → dropbox + statsd → isSilentAnr ? 静默杀 : 弹框静默 ANR!getShowBackground() && !isInterestingForBackgroundTraces() → killLocked("bg anr")，用户无感WatchdogMonitor（盯锁）+ HandlerChecker（盯线程）+ BinderThreadMonitor（盯 binder 池）；30s 一评，半程 pre_watchdog 预 dump，全程收 trace 后 killProcess + exit(10) 自杀重启trace 六步法找 pid → Cmd line → 主线程状态 → Blocked 追 held by / Native 追 binder 对端 → Runnable 看 schedstat → 复盘 nice/cgrp/历史 ANRbinder 耗尽16 线程全 ioctl 阻塞 → 生命周期/输入事务排队 → "看起来空闲"的主线程背锅 ANR；binder 线程 = 隐形主线程调试入口ls /data/anr/ · dumpsys dropbox --print data_app_anr · am monitor · bugreport 输入 5s（native 判定）广播 10s / 60sService 20s/200s · Provider 10sAMS.
+
 appNotResponding四种超时源 · 一个收口（TimeoutRecord 带原因）AnrHelper：去重 + early dumpAnrConsumer 串行收 /data/anr traceisSilentAnr → 静默 kill("bg anr")后台不可见进程，用户无感前台 → SHOW_NOT_RESPONDING_UI_MSG 弹框 图 3 · 速记：四源一口三分流——超时判定同步发生，trace 收集异步进行，处置按可见性分级 收尾心智模型 把 system_server 想成一个到处装了秒表的管家：每个租客（App）做事超时就记过（ANR），记过流程异步留证（trace），严重的当众警告（弹框）、轻的直接请走（静默杀）；而管家自己也要被秒表管着（Watchdog），自己迟到就引咎辞职、整个宅子重开（framework 重启）。秒表是同步的，留证是异步的，处置是分级的——记住这十五个字，ANR 体系就通了。`
 {% endraw %}

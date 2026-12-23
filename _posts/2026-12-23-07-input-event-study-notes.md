@@ -24,7 +24,17 @@ permalink: /kb/framework/07-input-event-study-notes/
 
 一句话 输入事件是一条「内核原始报文 → Reader 翻译成 KeyEvent/MotionEvent → Dispatcher 决定发给谁 → socket 推给 App → App 主线程沿 View 树逐层询问谁要消费」的流水线；**system_server 里两个线程负责"给"，App 主线程负责"收和分"**，中间靠一对 socket fd 连接，靠 ack/超时机制倒逼出 ANR。
 
-内核态触摸屏 / 键盘驱动/dev/input/eventX (evdev)input_event 报文type/code/value 三元组system_server（native：inputflinger）EventHubepoll 监听所有设备 fd + inotify 热插拔InputReader 线程RawEvent → KeyEvent / MotionEventInputDispatcher 线程焦点窗口 / 命中测试 / ANR 计时App 进程（主线程）InputEventReceiverdispatchInputEventViewRootImplInputStage 责任链DecorView → ActivitydispatchTouchEventViewGroup → ViewonIntercept / onTouchEventread(fd)NotifyArgsnotify()socketpair(InputChannel)finishInputEvent(ack)
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">内核态触摸屏 / 键盘驱动/dev/input/eventX (evdev)input_event 报文type/code/value 三元组system_server（native：inputflinger）EventHubepoll 监听所有设备 fd + inotify 热插拔InputReader 线程RawEvent</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">KeyEvent / MotionEventInputDispatcher 线程焦点窗口 / 命中测试 / ANR 计时App 进程（主线程）InputEventReceiverdispatchInputEventViewRootImplInputStage 责任链DecorView</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ActivitydispatchTouchEventViewGroup</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ViewonIntercept / onTouchEventread(fd)NotifyArgsnotify()socketpair(InputChannel)finishInputEvent(ack)</div>
+</div>
+</div>
 
 图 0-1　输入事件全链路：内核 → inputflinger（system_server）→ socket → App View 树
 
@@ -249,7 +259,19 @@ ANR 的本质：一条"未确认回执"的倒计时 ① 事件经 socket 送达 
 
 ## ◆时序图①：native 侧从内核到 socket
 
-内核 evdevEventHubInputReaderInputDispatcherApp socketinput_event 中断上报（read fd）type/code/value → RawEventgetEvents() 返回批量 RawEventMapper 翻译Keyboard/Touch Mapper：事件合成+视口转换notify(NotifyKeyArgs / NotifyMotionArgs)决定目标窗口焦点(键盘) / 命中测试(触摸)publishKeyEvent / publishMotionEvent写 socket，seq 编号，waitQueue 起表(5s)finishInputEvent(seq) —— ack 回执waitQueue 摘除，停表若 5s 内无 ack → processAnrspre-ANR(-2s) → onAnrLocked → AMS ANR 弹窗loop [InputReader::loopOnce]
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">内核 evdevEventHubInputReaderInputDispatcherApp socketinput_event 中断上报（read fd）type/code/value</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">RawEventgetEvents() 返回批量 RawEventMapper 翻译Keyboard/Touch Mapper：事件合成+视口转换notify(NotifyKeyArgs / NotifyMotionArgs)决定目标窗口焦点(键盘) / 命中测试(触摸)publishKeyEvent / publishMotionEvent写 socket，seq 编号，waitQueue 起表(5s)finishInputEvent(seq) —— ack 回执waitQueue 摘除，停表若 5s 内无 ack</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">processAnrspre-ANR(-2s)</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">onAnrLocked</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">AMS ANR 弹窗loop [InputReader::loopOnce]</div>
+</div>
+</div>
 
 图 3-1　native 侧时序：evdev → EventHub → InputReader → InputDispatcher → socket → ack/ANR
 
@@ -549,7 +571,23 @@ return false;
 
 ## ◆时序图②：App 主线程内的分发
 
-InputEventReceiverViewRootImplDecorViewActivityViewGroupViewonInputEvent(event)enqueue入队doProcessInputEventsInputStage 责任链 → ViewPostImedispatchPointerEventcb.dispatchTouchEventsuperDispatchTouchEventPhoneWindow → DecorView.super（回到 ViewGroup）ViewGroup.dispatchTouchEventonInterceptTouchEvent → 找 child → dispatchTransformedTouchEventchild.dispatchTouchEventonTouchEvent 返回值true=消费handled 层层回传 → finishInputEvent → ack 给 Dispatcher
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">InputEventReceiverViewRootImplDecorViewActivityViewGroupViewonInputEvent(event)enqueue入队doProcessInputEventsInputStage 责任链</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ViewPostImedispatchPointerEventcb.dispatchTouchEventsuperDispatchTouchEventPhoneWindow</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">DecorView.super（回到 ViewGroup）ViewGroup.dispatchTouchEventonInterceptTouchEvent</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">找 child</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">dispatchTransformedTouchEventchild.dispatchTouchEventonTouchEvent 返回值true=消费handled 层层回传</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">finishInputEvent</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">ack 给 Dispatcher</div>
+</div>
+</div>
 
 图 6-1　App 内时序：Receiver → ViewRootImpl → DecorView → Activity →
  ViewGroup → View → ack

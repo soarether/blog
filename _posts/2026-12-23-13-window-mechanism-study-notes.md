@@ -374,7 +374,21 @@ public int checkAddPermission(int type, boolean isRoundedCornerOverlay,
 
 ## 06 四种窗口实战对比
 
-ActivityTYPE_BASE_APPLICATIONtoken = Activity tokenattach(): PhoneWindowsetWindowManager() AMS 发的 appToken✓ 全功能窗口✓ 可收输入/可获焦✗ 不可脱离生命周期由 system_server 的ActivityStarter 代管DialogTYPE_APPLICATION（默认）token = 宿主 Activityctor: new PhoneWindow()show(): addView(DecorView) 借宿主 mAppToken✓ 可获焦、可交互✗ 宿主未启动/已销毁 → BadTokenException传 Application Context没有 token 就会翻车ToastTYPE_TOAST (2005)token = NMS 代发show(): enqueueToast → NMS 排队并批准 → TN.show(windowToken)✓ 不需要 appop/权限✗ FLAG_NOT_TOUCHABLE✗ Android 11+ 自定义 Toast 后台不显示App 不直接 addView，窗口由 NMS 批 tokenPopupWindowpanel 类子窗口token = anchor 的窗口showAsDropDown(): createPopupLayoutParams → invokePopup → addView✓ 可定制交互/获焦✗ 依赖 anchor 存活✗ 依附窗口隐藏则消失默认 FLAG_NOT_FOCUSABLEsetFocusable(true) 可改
+<div class="dg-card dg-flow">
+<div class="dg-chain">
+<div class="dg-node">ActivityTYPE_BASE_APPLICATIONtoken = Activity tokenattach(): PhoneWindowsetWindowManager() AMS 发的 appToken✓ 全功能窗口✓ 可收输入/可获焦✗ 不可脱离生命周期由 system_server 的ActivityStarter 代管DialogTYPE_APPLICATION（默认）token = 宿主 Activityctor: new PhoneWindow()show(): addView(DecorView) 借宿主 mAppToken✓ 可获焦、可交互✗ 宿主未启动/已销毁</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">BadTokenException传 Application Context没有 token 就会翻车ToastTYPE_TOAST (2005)token = NMS 代发show(): enqueueToast</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">NMS 排队并批准</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">TN.show(windowToken)✓ 不需要 appop/权限✗ FLAG_NOT_TOUCHABLE✗ Android 11+ 自定义 Toast 后台不显示App 不直接 addView，窗口由 NMS 批 tokenPopupWindowpanel 类子窗口token = anchor 的窗口showAsDropDown(): createPopupLayoutParams</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">invokePopup</div>
+<div class="dg-down">↓</div>
+<div class="dg-node">addView✓ 可定制交互/获焦✗ 依赖 anchor 存活✗ 依附窗口隐藏则消失默认 FLAG_NOT_FOCUSABLEsetFocusable(true) 可改</div>
+</div>
+</div>
 
 图 6 · 四种窗口的 type / token / 权限 / 限制速览：关键差异全部在"token 从哪来"
 

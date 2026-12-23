@@ -205,7 +205,7 @@ merged（容器看到的 /）— 实时联合视图upperdir（可写层）容器
 
 ## 12 全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/8ff7e181e6f1224b53331674420177ef-13d0592d7a584aeda036a2113b0bfd2b.html?t=6afd532e&sign=4fffab097930feffc5089c5ed117d3a7af43b6cb#top)
 
-namespace：视图隔离PID / NET / MNT / UTS / IPC / USERunshare 创建 · nsenter 进入 · clone 标志位cgroup v2：资源配额cpu.max / memory.max / pids.maxsystemd 管理 · 触顶 throttle / OOMoverlayfs：lower 只读镜像层 + upper 可写层 = merged 视图写时复制 copy-up · whiteout 删除 · 镜像层多容器共享安全带：capabilities（拆分 root）+ seccomp（白名单 syscall）+ user ns（rootless）
+<div class="dg-card dg-pano"><div class="dg-pano-body">namespace：视图隔离PID / NET / MNT / UTS / IPC / USERunshare 创建 · nsenter 进入 · clone 标志位cgroup v2：资源配额cpu.max / memory.max / pids.maxsystemd 管理 · 触顶 throttle / OOMoverlayfs：lower 只读镜像层 + upper 可写层 = merged 视图写时复制 copy-up · whiteout 删除 · 镜像层多容器共享安全带：capabilities（拆分 root）+ seccomp（白名单 syscall）+ user ns（rootless）</div></div>
 
 图 12-1：容器四件套全景
 
