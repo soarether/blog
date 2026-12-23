@@ -16,7 +16,7 @@ tags: [设计模式, 面向对象, OOP]
 [理解设计模式之单例模式、享元模式]({{ "/posts/dp-singleton-flyweight/" | relative_url }})
 [理解设计模式之适配器模式、桥接模式]({{ "/posts/dp-adapter-bridge/" | relative_url }})
 [理解设计模式之代理模式、外观模式、中介者模式]({{ "/posts/dp-proxy-facade-mediator/" | relative_url }})
-[理解设计模式之组合模式、迭代器模式、访问者模式]({{ "/posts/理解设计模式之组合模式、迭代器模式、访问者模式/" | relative_url }})
+[理解设计模式之组合模式、迭代器模式、访问者模式]({{ "/posts/dp-composite-iterator-visitor/" | relative_url }})
 [理解设计模式之原型模式、建造者模式]({{ "/posts/dp-prototype-builder/" | relative_url }})
 [理解设计模式之状态模式、职责链模式]({{ "/posts/dp-state-chain-of-responsibility/" | relative_url }})
 [理解设计模式之命令模式、策略模式、模板方法模式]({{ "/posts/dp-command-strategy-template-method/" | relative_url }})
