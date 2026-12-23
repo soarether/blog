@@ -10,19 +10,19 @@ tags: [设计模式, 面向对象, OOP]
 
 ## 目录
 
-[理解设计模式之面向对象思考](/posts/dp-oop-thinking/)
-[理解设计模式之分类、意图、UML类图](/posts/dp-classification-intent-uml/)
-[理解设计模式之简单工厂、工厂方法、抽象工厂](/posts/dp-simple-factory-factory-method-abstract-factory/)
-[理解设计模式之单例模式、享元模式](/posts/dp-singleton-flyweight/)
-[理解设计模式之适配器模式、桥接模式](/posts/dp-adapter-bridge/)
-[理解设计模式之代理模式、外观模式、中介者模式](/posts/dp-proxy-facade-mediator/)
-[理解设计模式之组合模式、迭代器模式、访问者模式](/posts/dp-composite-iterator-visitor/)
-[理解设计模式之原型模式、建造者模式](/posts/dp-prototype-builder/)
-[理解设计模式之状态模式、职责链模式](/posts/dp-state-chain-of-responsibility/)
-[理解设计模式之命令模式、策略模式、模板方法模式](/posts/dp-command-strategy-template-method/)
-[理解设计模式之观察者模式](/posts/dp-observer/)
-[理解设计模式之装饰者模式](/posts/dp-decorator/)
-[理解设计模式之备忘录模式、解释器模式](/posts/dp-memento-interpreter/)
+[理解设计模式之面向对象思考]({{ "/posts/dp-oop-thinking/" | relative_url }})
+[理解设计模式之分类、意图、UML类图]({{ "/posts/dp-classification-intent-uml/" | relative_url }})
+[理解设计模式之简单工厂、工厂方法、抽象工厂]({{ "/posts/dp-simple-factory-factory-method-abstract-factory/" | relative_url }})
+[理解设计模式之单例模式、享元模式]({{ "/posts/dp-singleton-flyweight/" | relative_url }})
+[理解设计模式之适配器模式、桥接模式]({{ "/posts/dp-adapter-bridge/" | relative_url }})
+[理解设计模式之代理模式、外观模式、中介者模式]({{ "/posts/dp-proxy-facade-mediator/" | relative_url }})
+[理解设计模式之组合模式、迭代器模式、访问者模式]({{ "/posts/dp-composite-iterator-visitor/" | relative_url }})
+[理解设计模式之原型模式、建造者模式]({{ "/posts/dp-prototype-builder/" | relative_url }})
+[理解设计模式之状态模式、职责链模式]({{ "/posts/dp-state-chain-of-responsibility/" | relative_url }})
+[理解设计模式之命令模式、策略模式、模板方法模式]({{ "/posts/dp-command-strategy-template-method/" | relative_url }})
+[理解设计模式之观察者模式]({{ "/posts/dp-observer/" | relative_url }})
+[理解设计模式之装饰者模式]({{ "/posts/dp-decorator/" | relative_url }})
+[理解设计模式之备忘录模式、解释器模式]({{ "/posts/dp-memento-interpreter/" | relative_url }})
 
 ## 参考书籍
 [1] 设计模式：可复用面向对象软件的基础
