@@ -9,14 +9,14 @@ tags: [Knowledge, Android, Framework]
 permalink: /kb/framework/12-android-binder-study-notes/
 ---
 {% raw %}
+
 # Android Binder 源码走读
 
 从 `open("/dev/binder")` 到 `BC_FREE_BUFFER` —— 基于 AOSP main 分支（cs.android.com superproject/main，对应 android-17 主线开发代码，2026-11）逐函数跟读 kernel drivers/android/binder.cframeworks/native/libs/bindercmds/servicemanagerframeworks/base/core/jni
 
-## 00全链路鸟瞰
+## 00 全链路鸟瞰
 
 Binder 是 Android 的骨架：四大组件的启动、AMS/PMS/WMS 的调用、应用与系统的每一次跨进程握手，走的都是它。整条链路只涉及**三份代码**：每进程一份的用户态库 `libbinder`（及其 Java 皮肤）、一份唯一的内核驱动 `binder`、一个唯一的守护进程 `servicemanager`。
-
 
 客户端进程 (Client)AIDL Stub / BinderProxy (Java)android_util_Binder.cpp (JNI)BpBinder(handle) + ParcelIPCThreadState::transact()ProcessState（进程单例）mDriverFD · mVMStart · 线程池fd① /dev/binder　fd② mmap 区1MB - 2×PAGE，PROT_READ线程池: binder:pid_1(主) ... binder:pid_15内核 binder 驱动drivers/android/binder.
 c（android-mainline）binder_ioctl(BINDER_WRITE_READ)用户态唯一入口，读写一体binder_proc / binder_threadbinder_node / binder_refbinder_transaction + binder_buffer(接收缓存)binder_transaction() 核心引擎定位目标 → 目标进程分配 buffer → 一次拷贝 → 唤醒todo 队列 / waiting_threads / async_todobinder_procs 全局链表 · context（每 binder 设备一个）context_mgr_node = servicemanager 的 node服务进程 (Server)BBinder::transact → onTransactJava 侧是 JavaBBinder → execTransactIPCThreadState（每线程一份, TLS）mIn / mOut Parcel（256B 起步）fd① /dev/binder　fd② mmap 区 1MB驱动在此区内为收到的数据分配 binder_buffer线程池中 idle 线程阻塞在 ioctl 上等活servicemanager (PID 常驻)BINDER_SET_CONTEXT_MGR_EXT成为 handle=0 的 context manager名字 → binder 引用 的电话簿Looper+epoll 监听 binder fd，线程池=0ioctl 读写ioctl 阻塞等活也是 binder 客户端(专管 handle 0)一次典型调用：客户端 writeTransactionData → ioctl → 驱动在服务进程 mmap 区分配 buffer 并一次拷贝 → 唤醒服务线程 → onTransact → BC_REPLY 原路返回全程只有内核做的一次 copy_from_user；数据从不落在内核中转缓存里
@@ -26,14 +26,13 @@ c（android-mainline）binder_ioctl(BINDER_WRITE_READ)用户态唯一入口，�
 
 本笔记与旧资料的差异提示（main 分支新变化） 与几年前的博客相比，主线代码已有多处演进：① `ProcessState` 增加 `pthread_atfork` 保护，**fork 之后使用 binder 直接 FATAL**；② `defaultServiceManager()` 改为 `CppBackendShim` 包装 `BackendUnifiedServiceManager`，带**客户端服务缓存**（addService 即缓存、失效通知）与 RPC `Accessor` 支持；③ 内核 `binder_ref` 的 handle 分配改用**动态位图 dbitmap**；④ oneway 轰炸检测可上报 netlink；⑤ servicemanager 集成 perfetto track event。核心骨架未变。
 
-
-## 01本质：一次跨进程的 memcpy
+## 01 本质：一次跨进程的 memcpy
 
 传统 IPC（socket / pipe）数据要经过「发送方用户态 → 内核缓存 → 接收方用户态」两次拷贝。Binder 的做法粗暴而聪明：**接收进程提前把一块虚拟地址空间 mmap 到 binder 驱动上**，发送时驱动直接把数据从发送方用户态地址 `copy_from_user` 到这块「物理上属于接收进程」的内存里——内核只是搬运工，不落地、不中转，两次拷贝变一次。
 
 frameworks/native/libs/binder/ProcessState.cpp（main 分支）
 
-```
+```cpp
 #define BINDER_VM_SIZE ((1 * 1024 * 1024) - sysconf(_SC_PAGE_SIZE) * 2)  // 1MB - 2页(通常 1MB-8KB)
 #define DEFAULT_MAX_BINDER_THREADS 15
 #define DEFAULT_ENABLE_ONEWAY_SPAM_DETECTION 1
@@ -61,14 +60,13 @@ ProcessState::ProcessState(const char* driver) : ... {
 | `DEFAULT_MAX_BINDER_THREADS`      | 15           | `BINDER_SET_MAX_THREADS` 默认值：驱动最多为该进程**请求补建** 15 个线程（加上 `startThreadPool` 的主线程，池上限 16） |
 | `BINDER_CURRENT_PROTOCOL_VERSION` | 8（64 位）      | `open_driver` 用 `BINDER_VERSION` ioctl 校验用户态与驱动协议必须一致，否则拒绝工作                           |
 
-
-## 02Binder 的创建：open → mmap → ProcessState 单例
+## 02 Binder 的创建：open → mmap → ProcessState 单例
 
 「Binder 的创建」在用户态视角就是 `ProcessState` 的诞生。入口是 `ProcessState::self()`，全程 `std::call_once` 保证**进程单例**。
 
 frameworks/native/libs/binder/ProcessState.cpp
 
-```
+```cpp
 const char* kDefaultDriver = "/dev/binder";        // vendor 分区用 /dev/vndbinder，binderfs 亦可自定义
 
 [[clang::no_destroy]] static sp<ProcessState> gProcess;
@@ -103,7 +101,7 @@ sp<ProcessState> ProcessState::init(const char* driver, bool requireDefault) {
 
 frameworks/native/libs/binder/ProcessState.cpp · open_driver()
 
-```
+```cpp
 static unique_fd open_driver(const char* driver, String8* error) {
     auto fd = unique_fd(open(driver, O_RDWR | O_CLOEXEC));      // → 内核 binder_open()
     int vers = 0;
@@ -122,7 +120,7 @@ static unique_fd open_driver(const char* driver, String8* error) {
 
 drivers/android/binder.c（android-mainline）
 
-```
+```cpp
 static int binder_open(struct inode *nodp, struct file *filp) {
     struct binder_proc *proc = kzalloc(sizeof(*proc), GFP_KERNEL);
     dbitmap_init(&proc->dmap);          // ★ 新：本进程 handle 的动态位图（分配 ref desc）
@@ -148,15 +146,13 @@ static int binder_open(struct inode *nodp, struct file *filp) {
 
 为什么用户态只需要 PROT_READ 接收缓冲区只允许**驱动**填充（内核态写不受 vma 权限限制），用户态只负责读。写权限在内核用 `vm_insert_page` 逐页授予物理页时天然完成。这就是「一次拷贝」的权限基础。
 
-
 时序图①把上面三步串起来：
 
 业务线程第一个碰 binder 的线程ProcessState进程单例 std::call_onceopen_driver()libbinder 静态函数内核 binder 驱动drivers/android/binder.c01ProcessState::self()02std::call_once → pthread_atfork() → new ProcessState03open("/dev/binder", O_RDWR|O_CLOEXEC)04→ binder_open()建 binder_proc · 挂 binder_procs 链表 · dbitmap_init05ioctl BINDER_VERSION协议版本必须一致(8)，否则拒绝工作06ioctl BINDER_SET_MAX_THREADS = 15proc->max_threads，驱动据此决定要不要喊人加班07ioctl BINDER_ENABLE_ONEWAY_SPAM_DETECTIONoneway 轰炸检测(可查 /dev/binderfs/features/ 是否支持)08mmap(nullptr, 1MB-2页, PROT_READ, MAP_PRIVATE|MAP_NORESERVE, fd, 0)→ binder_mmap → binder_alloc_mmap_handler：登记接收缓冲区，内核按需映射物理页gProcess 单例就绪：mDriverFD + mVMStart + max_threads=15此后进程内任何线程调用 IPCThreadState::self() 都会复用这份状态；fork 会令其立即失效(FATAL)
 
 图 ① · ProcessState 初始化时序：open 对暗号 → 设线程上限 → mmap 收件箱。此后进程才算「接入 binder 世界」
 
-
-## 03内核四大对象与 handle 体系
+## 03 内核四大对象与 handle 体系
 
 后面读线程池和 IPC 都绕不开这四个内核结构，先用一张表钉死：
 
@@ -167,19 +163,17 @@ static int binder_open(struct inode *nodp, struct file *filp) {
 | `binder_node`   | 宿主进程 `proc->nodes` 红黑树                    | 一个**实体服务对象**（BBinder 在内核的影子），带 `ptr/cookie` 回指用户态对象                                      |
 | `binder_ref`    | 使用方进程 `refs_by_node / refs_by_desc` 两棵红黑树 | 别进程对某 node 的**引用**，`desc` 就是用户态看到的 handle，分配自 `dbitmap`                                  |
 
-
 三者关系：**node 是实体，ref 是「别人通讯录里的条目」，handle 是条目编号**。进程 A 里的 BBinder 在 A 的世界里是 node；进程 B 拿到的是 ref，B 的用户态用 `BpBinder(handle)` 包装它。handle=0 永远保留给 context manager（servicemanager），普通 handle 从 dbitmap 里按最低可用位分配（用完的位会收缩回去，`dbitmap_grow/dbitmap_shrink`，这是近年内核的新改动，替代了旧的线性分配）。
 
-## 04Binder 线程池管理
+## 04 Binder 线程池管理
 
 Binder 没有「线程池调度器」——它是一个**用户态与内核协作的懒人池**：用户态先派一个主线程进池，之后由**驱动在每次返回命令时判断人手是否不够**，不够就发 `BR_SPAWN_LOOPER` 让用户态再补一个。
-
 
 ### 4.1 启动：startThreadPool 只负责开第一盏灯
 
 frameworks/native/libs/binder/ProcessState.cpp
 
-```
+```cpp
 void ProcessState::startThreadPool() {
     std::unique_lock<std::mutex> _l(mLock);
     if (!mThreadPoolStarted) {
@@ -205,12 +199,11 @@ class PoolThread : public Thread {
 };
 ```
 
-
 ### 4.2 joinThreadPool：线程的一生
 
 frameworks/native/libs/binder/IPCThreadState.cpp
 
-```
+```cpp
 void IPCThreadState::joinThreadPool(bool isMain) {
     mProcess->mCurrentThreads++;
     mOut.writeInt32(isMain ? BC_ENTER_LOOPER : BC_REGISTER_LOOPER);  // 向驱动报到
@@ -230,14 +223,13 @@ void IPCThreadState::joinThreadPool(bool isMain) {
 
 `BC_ENTER_LOOPER`（自愿入伙的主线程）与 `BC_REGISTER_LOOPER`（**应驱动 BR_SPAWN_LOOPER 之召**而来的线程）在内核会分别置 `BINDER_LOOPER_STATE_ENTERED / REGISTERED` 位；驱动对「没被请求却发 REGISTER」的行为报错——这是防止线程池失控的闸门。
 
-
 ### 4.3 驱动侧：BR_SPAWN_LOOPER 的触发条件
 
 每个池线程阻塞在 `ioctl(BINDER_WRITE_READ)` 上时都睡在驱动的等待队列里。驱动每次从 `binder_thread_read` 返回前做一次「查岗」：
 
 drivers/android/binder.c · binder_thread_read() 尾部
 
-```
+```cpp
 if (proc->requested_threads == 0                    // 没有已发出的加班请求
     && list_empty(&thread->proc->waiting_threads)    // 且没有一个空闲线程
     && proc->requested_threads_started < proc->max_threads  // 且还没超编(默认15)
@@ -252,12 +244,10 @@ if (proc->requested_threads == 0                    // 没有已发出的加班�
 
 为什么是「事件驱动补人」而不是「预建 N 个」 空闲 binder 线程是纯开销（每个占栈内存 + 调度成本）。驱动知道**实时负载**（todo 队列、waiting_threads），只有「活来了却没人干」的瞬间才要求补人，人够用时绝不浪费。上限 15 则防止被恶意/失控的客户端把进程线程数打爆。app 侧若把 `maxThreads` 设小（如 servicemanager 的 0），驱动就永远不会发 BR_SPAWN_LOOPER。
 
-
 另外两个管理机制值得记录：
 
 - **饥饿检测**：`getAndExecuteCommand` 里当 `mExecutingThreadsCount >= mMaxThreads` 时记下时间戳，线程释放后若饥饿持续 >100ms 则打 `"binder thread pool starved"` 错误日志——排查系统卡顿的经典线索。
 - **blockUntilThreadAvailable**：饱和时外来调用可在这把条件变量上排队等池里有线程空出（`mOnThreadAvailableCondVar`）。
-
 
 时序图②：
 
@@ -265,16 +255,15 @@ main 线程调用 startThreadPoolbinder:pid_1 (主)BC_ENTER_LOOPER内核驱动to
 
 图 ② · 线程池启动与驱动主导的动态扩容：驱动是真正的「HR」，用户态只是照单招人
 
-## 05ServiceManager：句柄 0 之王
+## 05 ServiceManager：句柄 0 之王
 
 所有服务名 → binder 引用的解析都要经过 servicemanager（下称 SM）。它凭什么被所有人找到？答案是**内核特权**：谁先对驱动喊 `BINDER_SET_CONTEXT_MGR`，谁就是这台 binder 设备唯一的大总管，handle 0 永远指向它。
-
 
 ### 5.1 servicemanager 的启动（main 分支源码）
 
 frameworks/native/cmds/servicemanager/main.cpp
 
-```
+```cpp
 int main(int argc, char** argv) {
     const char* driver = argc == 2 ? argv[1] : "/dev/binder";
     sp<ProcessState> ps = ProcessState::initWithDriver(driver);
@@ -298,9 +287,8 @@ SM 单线程 epoll 架构
 
 `becomeContextManager` 在内核里的落地是 `binder_ioctl_set_ctx_mgr`：校验 SELinux（`security_binder_set_context_mgr`）、记录第一个成功者的 euid、创建 `binder_node` 并存进 `context->binder_context_mgr_node`——**之后所有 handle=0 的事务都路由到这个 node**。
 
-两个容易忽略的细节 ① `setTheContextObject(manager)`：SM 进程内收到 handle=0 的请求时不走 ref 查表，直接短路到本地对象（`the_context_object`），省一次内核往返。  
+两个容易忽略的细节 ① `setTheContextObject(manager)`：SM 进程内收到 handle=0 的请求时不走 ref 查表，直接短路到本地对象（`the_context_object`），省一次内核往返。
 ② SM 用 `setupPolling` 把 binder fd 注册进 Looper(epoll)，**不走 joinThreadPool 线程池**——单线程 + epoll 就能扛住全系统服务查询，因为 SM 的每个事务都极短（查表返回引用而已）。
-
 
 ### 5.2 defaultServiceManager 的最新形态：unified service manager
 
@@ -308,7 +296,7 @@ main 分支上 `defaultServiceManager()` 已从「直接造一个 ServiceManager
 
 defaultServiceManager()*→* CppBackendShim*→* BackendUnifiedServiceManager*→* AIDL IServiceManager 代理(handle 0)*+* BinderCacheWithInvalidation(客户端缓存)
 
-```
+```cpp
 // frameworks/native/libs/binder/IServiceManager.cpp（main 分支）
 sp<IServiceManager> defaultServiceManager() {
     std::call_once(gSmOnce, []() {
@@ -338,19 +326,17 @@ transact → IPCThreadState::transact(handle=0)03ioctl: BC_TRANSACTION(handle=0)
 
 图 ③ · SM 自举、服务注册与获取：注意 02→04 与 08→09 两次「实体/引用类型翻译」
 
-
-## 06IPC 通信全过程
+## 06 IPC 通信全过程
 
 以一次典型的**同步 Java 调用**（app → `ActivityManager.getMyMemoryState()` 之类）为例，用户态调用链是：
 
 Proxy.方法()*·AIDL·* BinderProxy.transact*·Java·* transactNative (JNI)*·android_util_Binder.cpp·* BpBinder::transact*·native·* IPCThreadState::transact*·mOut·* talkWithDriver → ioctl(BINDER_WRITE_READ)
 
-
 ### 6.1 客户端：把调用打包成 BC_TRANSACTION
 
 frameworks/native/libs/binder/IPCThreadState.cpp
 
-```
+```cpp
 status_t IPCThreadState::transact(int32_t handle, uint32_t code, const Parcel& data,
                                  Parcel* reply, uint32_t flags) {
     flags |= TF_ACCEPT_FDS;
@@ -364,7 +350,6 @@ status_t IPCThreadState::transact(int32_t handle, uint32_t code, const Parcel& d
     }
     return err;
 }
-
 
 status_t IPCThreadState::waitForResponse(Parcel *reply, status_t *acquireResult) {
     while (1) {
@@ -406,12 +391,11 @@ data.ptr.buffer, tr.data_size,
 
 oneway(单向异步) 的三条铁律 ① 没有回复，调用立即返回（只等 `BR_TRANSACTION_COMPLETE`）；② 同一 node 的 oneway **串行**，前一笔没处理完后面全排队（所以 oneway 队列可能越积越长，这就是 oneway 轰炸检测存在的原因）；③ oneway 缓冲区配额只有同步的一半，大 payload 更容易 `-ENOSPC`。另外 `TF_UPDATE_TXN` 标志允许新 oneway 直接顶替排队中的旧 oneway（去重优化，如传感器高频上报）。
 
-
 ### 6.3 服务端与回程
 
 接收线程从 ioctl 醒来后，`binder_thread_read` 把内核事务翻成 `BR_TRANSACTION + binder_transaction_data`：其中 `tr.target.ptr = node->ptr`（用户态弱引用地址）、`tr.cookie = node->cookie`（BBinder 指针）、`tr.data.ptr.buffer = buffer->user_data`（**接收方自己 mmap 区里的地址，零拷贝**）。接下来在 `executeCommand(BR_TRANSACTION)`：
 
-```
+```cpp
 case BR_TRANSACTION: {
     Parcel buffer;
     buffer.ipcSetDataReference(tr.data.ptr.buffer, ..., freeBuffer);  // 直接包住驱动 buffer
@@ -440,7 +424,6 @@ case BR_TRANSACTION: {
 | 服务端       | ①        | 平时阻塞在读上；醒来拿到 BR_TRANSACTION，处理并 BC_REPLY 写回              |
 | 服务端       | ②        | 读回 BR_TRANSACTION_COMPLETE，回到阻塞读继续等下一单                   |
 
-
 ### 6.4 时序图④：一次同步调用全链路
 
 客户端线程 (caller)BinderProxy → IPCThreadState::transact内核驱动 binder.cbinder_ioctl / binder_transaction服务进程 idle 线程 binder:X_2阻塞在 ioctl(BINDER_WRITE_READ)01writeTransactionData(BC_TRANSACTION)：cmd + binder_transaction_data 进 mOut02ioctl(BINDER_WRITE_READ)：写 mOut(BC_TRANSACTION) + 请求读03binder_thread_write → binder_transaction()：handle → ref → node → target_proc（handle=0 则 ctx_mgr_node）04binder_alloc_new_buf：在【服务进程】的 mmap 区切一块 binder_bufferoneway 走异步区(配额减半)；放不下 → -ENOSPC → BR_FAILED_REPLY05copy_from_user：数据一次拷入该 buffer；遍历 offsets 翻译 binder 对象BINDER→HANDLE / HANDLE→HANDLE / fd 安装 / 优先级继承06binder_proc_transaction：binder_select_thread_ilocked 挑空闲线程挂 thread->todo；tcomplete(TRANSACTION_COMPLETE) 延迟入队给调用方07wake_up_interruptible_sync → 服务线程的 ioctl 返回08同一 ioctl 读出 BR_TRANSACTION_COMPLETE（请求已被接收）waitForResponse 循环：再次 talkWithDriver，阻塞等 reply09binder_thread_read：BR_TRANSACTION + binder_transaction_datadata.
@@ -448,8 +431,7 @@ ptr.buffer = 服务进程自己 mmap 区的地址（零拷贝）10executeCommand
 
 图 ④ · 一次同步 IPC 全链路：三次穿越用户/内核边界，两块分属不同进程的 mmap buffer
 
-
-## 07引用计数、死亡通知与冻结
+## 07 引用计数、死亡通知与冻结
 
 binder 对象的生死由「内核 ref 计数 + 用户态 RefBase」双轨驱动：
 
@@ -458,8 +440,7 @@ binder 对象的生死由「内核 ref 计数 + 用户态 RefBase」双轨驱动
 - **死亡通知**：`linkToDeath → BC_REQUEST_DEATH_NOTIFICATION`；宿主进程 close(fd)（`binder_deferred_release`）时，驱动对每个持 death 通知的 ref 发 `BR_DEAD_BINDER` → 用户态 `BpBinder::sendObituary` 回调 DeathRecipient。这就是 `IBinder.DeathRecipient` 的内核支撑。
 - **冻结(cached app freezer)**：进程冻结时在途同步事务返回 `BR_FROZEN_REPLY`（新版映射为 `FROZEN_OBJECT`），已排队 oneway 记入 `async_recv`；反向可 `BC_REQUEST_FREEZE_NOTIFICATION` 订阅冻结状态变化（`BR_FROZEN_BINDER`）——这是近年为配合冻结机制新增的协议。
 
-
-## 08面试高频问答
+## 08 面试高频问答
 
 Q1：为什么 mmap 是 1MB−8KB？超了会怎样？
 
@@ -477,11 +458,9 @@ Q4：oneway 和同步调用的本质区别？
 
 oneway（TF_ONE_WAY）无 reply、不等目标处理完；驱动把 oneway 排到 `node->async_todo` **串行执行**（同一实体同时只有一笔），缓冲配额减半。同步事务走 `waiting_threads/proc->todo` 可并发，调用线程阻塞在 `waitForResponse`。oneway 滥用会触发驱动 `BR_ONEWAY_SPAM_SUSPECT` 告警（netlink 上报）。
 
-
 Q5：handle、ref、node 是什么关系？为什么 handle 0 是 servicemanager？
 
 node 是服务实体在宿主进程内的内核表示；ref 是使用方进程对 node 的引用；handle 是 ref 在该进程通讯录(dbitmap)里的编号。handle 0 是协议保留值：`binder_transaction` 见到 handle 0 直接取 `context->binder_context_mgr_node`，而那个 node 只属于第一个成功执行 `BINDER_SET_CONTEXT_MGR(_EXT)` 的进程——即 servicemanager。
-
 
 Q6：一次同步 binder 调用涉及几次 ioctl、几次拷贝？
 
@@ -495,7 +474,6 @@ Q8：进程被杀/退出后，持有其服务代理的进程怎么知道？
 
 进程退出 → fd close → 驱动 `binder_deferred_release` 清理全部 node/ref → 向订阅了死亡的 ref 发 `BR_DEAD_BINDER` → `BpBinder::sendObituary` 触发 `DeathRecipient::binderDied`。Java 层 `linkToDeath` 与 `bindService` 的重连机制都基于此。
 
-
 Q9：为什么 fork 之后不能用 binder？
 
 binder 的内核状态（proc、线程、等待队列）与用户态线程一一绑定，fork 只复制调用线程，子进程继承的 fd 背后是残缺状态。main 分支 libbinder 用 `pthread_atfork` 在子进程里直接关 fd 并置 `mForked`，再使用即 `LOG_ALWAYS_FATAL`。Zygote 派生应用靠 fork+exec 重建一切。
@@ -504,21 +482,18 @@ Q10：近年 binder 有什么值得注意的演进？
 
 ① unified service manager（客户端缓存 + AIDL 化 + RPC Accessor）；② Binder RPC（域名 socket/VCI 上跑 binder 协议，脱离 /dev/binder）；③ 冻结感知协议（FROZEN_REPLY / freeze notification）；④ handle 分配 dbitmap 化；⑤ oneway 转发检测 + netlink 报告；⑥ libbinder fork 防护。方向：更少的跨进程往返、更好的资源回收与可观测性。
 
-
-## 09调试与源码索引
+## 09 调试与源码索引
 
 ### 9.1 调试入口
 
 | 手段                                                                      | 说明                                                                  |
 |-------------------------------------------------------------------------|---------------------------------------------------------------------|
-
-| `/dev/binderfs/binder_logs/state|stats|transactions|failed_transaction` | 驱动实时快照：每个 proc/thread/node/ref 的状态、在途事务（最新内核已把 proc 日志也搬进 binderfs） |
+| `/dev/binderfs/binder_logs/state\|stats\|transactions\|failed_transaction` | 驱动实时快照：每个 proc/thread/node/ref 的状态、在途事务（最新内核已把 proc 日志也搬进 binderfs） |
 | `debugfs /sys/kernel/debug/binder/*`                                    | 老入口，部分内核仍在                                                          |
 | `adb shell dumpsys -l` / `service list`                                 | 列出 SM 登记的全部服务                                                       |
 | `strace -e ioctl -p <pid>`                                              | 观察 BINDER_WRITE_READ 往返（tracepoint `binder:binder_transaction` 更精细） |
 | `logcat -s binder` / `BINDER_LOG`                                       | 驱动打印；`"binder thread pool starved for N ms"` = 线程池饥饿实锤              |
 | `/dev/binderfs/features/*`                                              | 驱动特性开关探测（oneway_spam_detection、extended_error、freeze_notification）  |
-
 
 ### 9.2 源码文件索引（cs.android.com 路径）
 
@@ -530,7 +505,6 @@ Q10：近年 binder 有什么值得注意的演进？
 - `frameworks/native/libs/binder/BpBinder.cpp` / `Binder.cpp` — 代理与实体；`IServiceManager.cpp` + `BackendUnifiedServiceManager.cpp` — 电话簿客户端与缓存层
 - `frameworks/native/cmds/servicemanager/main.cpp` + `ServiceManager.cpp` — 大总管本体与访问控制(Access)
 - `frameworks/base/core/java/android/os/Binder.java` / `ServiceManager.java` — Java 门面；`core/jni/android_util_Binder.cpp` — JavaBBinder/BinderProxy 桥
-
 
 笔记基于 AOSP main 分支（superproject/main，2026-11 快照；PixelOS "seventeen" 同步镜像 + aosp-mirror kernel_common android-mainline）逐文件核对。时序图均为手绘 SVG，可与源码对照阅读。
 {% endraw %}

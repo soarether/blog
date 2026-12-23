@@ -9,6 +9,7 @@ tags: [Knowledge, Linux]
 permalink: /kb/linux/linux-memory-management/
 ---
 {% raw %}
+
 # Linux 内存管理详解教程
 
 从进程视角的虚拟地址空间，到内核的页表映射、伙伴系统、Slab 分配器、页回收与交换，再到 OOM Killer —— 一篇讲透 Linux 内存管理的完整脉络。
@@ -31,8 +32,7 @@ permalink: /kb/linux/linux-memory-management/
 11. [大页（HugePages）与 THP](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#s11)
 12. [实战：观测内存的常用工具](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#s12)
 
-
-## 01为什么需要内存管理 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
+## 01 为什么需要内存管理 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 在早期操作系统中，进程直接使用物理内存。这带来三个致命问题：
 
@@ -57,8 +57,7 @@ Linux 用**虚拟内存（Virtual Memory）**机制一次性解决这些问题�
 
 **💡 核心思想**在进程和物理内存之间加一层"地址翻译"：进程看到的是连续的虚拟地址，内核与 MMU 负责把它翻译成任意位置的物理地址。翻译规则由页表定义。
 
-
-## 02虚拟地址空间（进程视角）[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
+## 02 虚拟地址空间（进程视角）[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 在 64 位系统上，每个进程拥有一个巨大的虚拟地址空间（x86-64 理论上 264，实际 Linux 通常只用 48 位，即 256TB），并被划分为**用户空间**和**内核空间**两部分。
 
@@ -68,9 +67,11 @@ Linux 用**虚拟内存（Virtual Memory）**机制一次性解决这些问题�
 
 内核并不为每个虚拟地址建表，而是用 **VMA（vm_area_struct，虚拟内存区域）**来管理：一段地址连续、访问权限相同的区域作为一个 VMA，记录它的起止地址、权限（rwx）、映射文件或匿名等属性。可通过 `/proc/<pid>/maps` 查看：
 
-```
+```bash
 $ cat /proc/self/maps
+
 # 地址范围           权限  偏移       设备  inode   映射对象
+
 00400000-0040b000 r--p 00000000 08:01 12345   /usr/bin/cat      # 代码段(只读)
 0040b000-0040f000 rw-p 0000b000 08:01 12345   /usr/bin/cat      # 数据段
 7f2a4c000000-7f2a4c021000 rw-p 00000000 00:00 0       # 匿名映射
@@ -79,8 +80,7 @@ $ cat /proc/self/maps
 
 **📌 关键点**虚拟地址空间只是一个"地址账本"，分配时不消耗任何物理内存。真正消耗物理内存的是**缺页时**的物理页分配。所以 `malloc(1GB)` 成功不代表真的有 1GB 可用。
 
-
-## 03虚拟内存 → 物理内存：页表与 MMU[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
+## 03 虚拟内存 → 物理内存：页表与 MMU[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 虚拟地址到物理地址的翻译以**页（Page）**为单位进行。x86-64 默认页大小为 **4KB**。负责翻译的硬件是 **MMU（内存管理单元）**，它查的表就是**页表（Page Table）**。
 
@@ -96,7 +96,6 @@ $ cat /proc/self/maps
 
 一次访存要查 4 次页表，代价太高。CPU 用 **TLB（Translation Lookaside Buffer）**缓存最近用过的"虚拟页号 → 物理页号"映射。TLB 命中时翻译零成本；进程切换时需刷新（或依赖 PCID/ASID 标记避免刷新）。
 
-
 ### PTE 中的关键权限位
 
 | 位     | 名称              | 作用                                         |
@@ -108,8 +107,7 @@ $ cat /proc/self/maps
 | `D`   | Dirty           | 被写过置 1，回收时脏页需先写回                           |
 | `NX`  | No-Execute      | 禁止执行，用于数据页，防缓冲区溢出攻击                        |
 
-
-## 04物理内存的组织：节点、区、页框[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
+## 04 物理内存的组织：节点、区、页框[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 视角切换到物理内存侧，内核用三层结构管理物理内存：
 
@@ -121,18 +119,16 @@ $ cat /proc/self/maps
 
 **📌 两种页的划分**内核把页分为**匿名页**（进程堆、栈等，无文件背景，回收时只能 Swap）和**页缓存页**（有文件背景，回收时可写回文件或直接丢弃）——这个区别直接决定回收策略。
 
-
-## 05伙伴系统（Buddy System）[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
+## 05 伙伴系统（Buddy System）[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 伙伴系统是 Linux 管理**物理页框**分配的核心算法，以 **2 的幂次**（页数为 1、2、4、8 … 1024）为单位分配连续物理页，对应内核接口：
 
-```
+```c
 /* 分配 2^order 个连续物理页，返回第一个页的 struct page* */
 struct page *alloc_pages(gfp_t gfp_mask, unsigned int order);
 /* 返回虚拟地址（内核直接映射区） */
 unsigned long __get_free_pages(gfp_t gfp_mask, unsigned int order);
 ```
-
 
 ### 工作原理示例：申请 1 页，但 free_list[0] 为空
 
@@ -146,8 +142,7 @@ unsigned long __get_free_pages(gfp_t gfp_mask, unsigned int order);
 
 **⚠️ 局限**伙伴系统最小分配单位是**一整页（4KB）**。内核中大量的小对象（如 inode、task_struct）如果直接用它，一个 4KB 页只放一个对象会浪费严重。这就轮到 Slab 分配器出场。
 
-## 06Slab / SLUB 分配器[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
-
+## 06 Slab / SLUB 分配器[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 Slab 分配器建立在伙伴系统之上，把一个物理页切割成**等大小的对象**来分配，是内核的"malloc"。它按对象类型建立**缓存（kmem_cache）**，例如 `task_struct`、`mm_struct`、inode、dentry 各有专属缓存。
 
@@ -160,7 +155,7 @@ Slab 分配器建立在伙伴系统之上，把一个物理页切割成**等大�
 Linux 2.6.23 之后默认实现为 **SLUB**（简化版 Slab，去掉队列，更省内存、多核扩展性更好）。
 用户接口：
 
-```
+```c
 struct kmem_cache *cachep;
 /* 创建对象缓存 */
 cachep = kmem_cache_create("my_obj", sizeof(struct my_obj), 0,
@@ -173,10 +168,9 @@ void *p = kmalloc(128, GFP_KERNEL);   /* 命中 kmalloc-128 缓存 */
 kfree(p);
 ```
 
-## 07缺页异常（Page Fault）[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
+## 07 缺页异常（Page Fault）[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 虚拟内存的"惰性分配"全靠缺页异常驱动。当 CPU 访问的页在页表中无有效映射（P 位=0）或权限不符时，MMU 触发异常，陷入内核的 `do_page_fault()`。
-
 
 ### 缺页的三种类型
 
@@ -196,19 +190,19 @@ kfree(p);
 
 **💡 验证方法**用 `ps -o min_flt,maj_flt -p <pid>` 或 `perf stat -e page-faults ./prog` 观察进程缺页次数；主缺页多说明内存压力大或文件访问模式不友好。
 
-
-## 08页缓存 Page Cache 与 mmap[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
+## 08 页缓存 Page Cache 与 mmap[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 Linux 会把磁盘文件的内容缓存在空闲物理内存中（**Page Cache**），读写文件都先经过这层缓存，重复访问直接命中内存，速度提升几个数量级。Page Cache 也是"内存用满才是好"这一 Linux 哲学的体现——空闲内存被拿来做缓存，需要时立刻可回收。
 
-```
+```bash
+
 # 观察 cached 列：这就是 Page Cache 占用量
+
 $ free -h
                total   used   free   shared  buff/cache   available
 Mem:            31Gi  8.2Gi  2.1Gi   412Mi      21Gi        22Gi
 Swap:          8.0Gi     0B  8.0Gi
 ```
-
 
 ### 两种文件访问路径对比
 
@@ -218,7 +212,7 @@ Swap:          8.0Gi     0B  8.0Gi
 | 适用场景 | 顺序读写、小文件、通用                        | 随机访问大文件、共享内存、加载数据库/可执行文件             |
 | 一致性  | 简单直观                               | 多进程共享需自行同步；写回由内核管理（msync）            |
 
-```
+```c
 /* mmap：把文件映射进进程地址空间 */
 void *addr = mmap(NULL, file_size,
                   PROT_READ | PROT_WRITE,   /* 保护和打开模式要匹配 */
@@ -230,8 +224,7 @@ munmap(addr, file_size);
 
 **📌 一致性小知识**mmap 写的是 Page Cache，内核会在合适时机（pdflush/回写线程、30 秒默认间隔）异步刷盘；调用 `msync(MS_SYNC)` 或 `fsync(fd)` 可强制落盘。
 
-
-## 09内存回收、Swap 与 kswapd[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
+## 09 内存回收、Swap 与 kswapd[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 物理内存终究有限。当空闲内存不足时，内核启动**页面回收（Reclaim）**，核心算法是改进的 **LRU（最近最少使用）**。
 
@@ -243,7 +236,6 @@ munmap(addr, file_size);
 - 页被访问（缺页、通过 PTE 的 A 位检测）时在两链间"晋升"；长期不动则"降级"进入 inactive，最后被回收。
 
 图 9-1：active / inactive 双链表与页的晋升、降级、回收出口
-
 
 ### 回收的三种触发方式
 
@@ -261,8 +253,7 @@ munmap(addr, file_size);
 | `dirty_ratio`        | 20  | 脏页占总内存百分比上限，超过则同步阻塞写回                 |
 | `vfs_cache_pressure` | 100 | 回收 inode/dentry 缓存的倾向，越大越激进           |
 
-
-## 10OOM Killer[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
+## 10 OOM Killer[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 当回收 + Swap 都救不了系统（连 Swap 也耗尽），内核启动最后手段：**Out-Of-Memory Killer**。它按 **badness 评分**挑出一个进程强制杀死，释放内存保住系统。
 
@@ -271,48 +262,53 @@ munmap(addr, file_size);
 - 基础分 = 进程占用的 RSS + Swap + 页表内存；
 - 乘以 `oom_score_adj` 权重：范围 `-1000`（永不杀）到 `+1000`（优先杀）。设为 `-1000` 的进程被豁免。
 
-```
+```bash
+
 # 查看进程 OOM 评分（越低越安全）
+
 $ cat /proc/<pid>/oom_score
 $ cat /proc/<pid>/oom_score_adj
 
 # 保护关键进程（如数据库），root 执行：
+
 $ echo -1000 > /proc/<pid>/oom_score_adj
 
 # 查看内核 OOM 杀手日志
+
 $ dmesg | grep -i "out of memory"
 ```
 
 **⚠️ 实践建议**容器/守护进程部署时，合理设置 `oom_score_adj` 或 cgroup 的 `memory.max`，让 OOM Killer "杀对人"；另一个思路是配置 `vm.overcommit_memory=2` 禁止内存超额承诺，在 malloc 阶段就拒绝不合理的申请。
 
-
-## 11大页（HugePages）与 THP[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
+## 11 大页（HugePages）与 THP[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 4KB 页在大内存场景下开销明显：256GB 内存 → 6700 万个页表项，TLB 覆盖率低、缺页频繁。解决方案是**大页**（x86-64 上 2MB 或 1GB），同样的 TLB 条目能覆盖成百上千倍的内存。
 
 #### 静态大页 hugetlbfs
 
-启动时预留，专用文件系统挂载，分配后不参与回收。适合数据库（Oracle、Redis 显式支持）。  
+启动时预留，专用文件系统挂载，分配后不参与回收。适合数据库（Oracle、Redis 显式支持）。
 `sysctl vm.nr_hugepages=1024`
 
 #### 透明大页 THP
 
 内核自动把连续的 4KB 匿名页合并为 2MB 大页，应用无感。缺点是合并/拆分可能引入延迟毛刺——**低延迟服务（如 Redis 官方）通常建议关闭**。
 
-```
+```bash
+
 # 查看与调整 THP 模式
+
 $ cat /sys/kernel/mm/transparent_hugepage/enabled
 always [madvise] never
 $ echo never > /sys/kernel/mm/transparent_hugepage/enabled   # 关闭 THP
 
 # 观察进程大页使用情况
+
 $ grep -i huge /proc/meminfo
 AnonHugePages:    204800 kB
 HugePages_Total:    1024
 ```
 
-## 12实战：观测内存的常用工具[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
-
+## 12 实战：观测内存的常用工具[↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/304ecc968177475600190162283e6552-51640fdf816c4a3587fa53a03050134a.html?t=6afd48df&sign=c0434af6957c4328de56a11fd025712a89e791bd#top)
 
 ### 关键概念：free 输出怎么看
 
@@ -329,7 +325,6 @@ HugePages_Total:    1024
 | `slabtop`          | 实时查看内核 Slab 缓存占用（dentry/inode 异常增长时排查）          |
 | `numastat / lscpu` | NUMA 节点内存分布与本地/远端访问命中                           |
 
-
 ### 内存泄露排查思路
 
 1. `free`/`vmstat` 确认可用内存在持续下降、Swap 开始增长；
@@ -340,15 +335,23 @@ HugePages_Total:    1024
 
 ### 常用 sysctl 调优速查
 
-```
+```bash
+
 # 降低对 Swap 的倾向（数据库类常用）
+
 vm.swappiness = 10
+
 # 禁止内存超额承诺（更早暴露问题，牺牲灵活性）
+
 vm.overcommit_memory = 2
 vm.overcommit_ratio = 80
+
 # 提高预读与脏页回写节奏（减少直接回收时的突发 I/O）
+
 vm.dirty_background_bytes = 268435456   # 256MB
+
 # 数据库服务器预分配静态大页
+
 vm.nr_hugepages = 4096
 vm.hugetlb_shm_group = 1001
 ```

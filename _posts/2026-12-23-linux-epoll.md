@@ -15,10 +15,9 @@ FIELD MANUAL / 内核下潜
 
 你已经读懂了 Framework 的 Java 层，却发现每一次 **Handler.post**、每一次 Binder 调用，最后都消失在某个看不见的地方。这份手册带你顺着系统调用往下走：先补上 Linux 的底层常识，再把 epoll 拆到红黑树和回调函数，最后回到 Android，看你每天都在用的那套机制。
 
-**epoll_wait()** 就在这一格里：  
-它在等一个 fd 变成「可读」，  
+**epoll_wait()** 就在这一格里：
+它在等一个 fd 变成「可读」，
 等不到就让出 CPU，等到就被回调唤醒。
-
 
 FIG. 0 — 一次下潜的剖面
 
@@ -32,7 +31,6 @@ COORDINATES / 坐标系
 
 所以别把 Linux 当成第二门语言去背命令。它更像一套 C 写的运行时：有对象（task、file、inode、socket）、有接口（syscall 与 file_operations）、有状态机（就绪、阻塞、唤醒）。Framework 是你熟悉的那层封装，Linux 是封装下面的实现。
 
-
 FIG. 1 — ANDROID 栈YOUR POSITION: 前两层
 
 ### 你已经会的东西，内核里长什么样
@@ -41,7 +39,6 @@ FIG. 1 — ANDROID 栈YOUR POSITION: 前两层
 
 | 你在 Framework 里做的事                 | 内核里对应的机制                        | 关键点                                         |
 |-----------------------------------|---------------------------------|---------------------------------------------|
-
 | **new Thread().start()** 或线程池提交任务 | clone() → task_struct           | 线程不是"轻量进程"的比喻，而是**共享了地址空间与 fd 表的 task**     |
 | **Handler.post() 到主线程**           | write(eventfd) → epoll_wait 返回  | 主线程并没有"一直循环查消息"，它睡在 **epoll_wait** 里        |
 | **Binder 调用（AIDL）**               | ioctl(/dev/binder) + wait_queue | 一次同步调用 = 写命令 + 阻塞等 reply，本质是一次**驱动层阻塞 I/O** |
@@ -49,7 +46,6 @@ FIG. 1 — ANDROID 栈YOUR POSITION: 前两层
 | **System.loadLibrary()**          | mmap() 映射 ELF                   | .so 不是"读进内存"，而是**按页映射**，缺页时才真正加载            |
 | **OkHttp / Socket 通信**            | socket / connect / epoll        | 你设置的 timeout，最后是内核里的定时器 + 唤醒                |
 | **ANR、卡顿、Watchdog**               | 调度延迟 / futex 等锁                 | 很多"卡"不是代码慢，是**线程没拿到 CPU 或在等锁**              |
-
 
 读这张表的方式：先挑一行你最熟的，问自己"它在内核里到底碰了哪个对象"。能答出来，这一行就算学会了；答不出来，就是下一章要补的概念。
 
@@ -89,14 +85,13 @@ FIVE PRIMITIVES / 五个底座
 
 初学者最容易犯的错，是把 Linux 当成一堆命令来记。命令只是外壳。真正的底座只有五个概念，它们互为因果：进程是 task，task 通过 fd 表访问 VFS 对象，访问必须经过系统调用，而等待结果时 task 会阻塞在等待队列上。
 
-
 ### task_struct：进程和线程是同一个东西
 
 内核里没有"进程"和"线程"两个结构，只有一个 task_struct。区别不在类型，而在创建时**共享了哪些资源**：共享地址空间（mm）、共享 fd 表（files）、共享信号处理（sighand）的，就是用户眼中的线程；各自独立的，就是进程。
 
 include/linux/sched.h · 结构节选（示意）KERNEL
 
-```
+```c
 // 一个 task 就是一个可被调度执行的实体
 struct task_struct {
     volatile long state;          // TASK_RUNNING / INTERRUPTIBLE / ...
@@ -113,10 +108,12 @@ struct task_struct {
 
 bionic / glibc 中 pthread_create 的实质USERSPACE
 
-```
+```c
 clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND
+
       | CLONE_THREAD | CLONE_SYSVSEM | CLONE_SETTLS
       | CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID, ...)
+
 ```
 
 这一行解释了两件你在 Android 上天天遇到的事：① 线程共享 fd，所以一个线程打开的 socket，另一个线程也能读；② CLONE_CHILD_CLEARTID 让线程退出时内核去清一个用户态地址并触发 futex 唤醒——这就是 Thread.join() 能"等线程结束"的底层机制。
@@ -133,7 +130,6 @@ FIG. 2 — 一次 open() 之后发生了什么PER-PROCESS
 
 epoll 自己也是一个 fd。eventfd 也是。socket 也是。它们都不是"文件"这个词的日常含义，但都遵守同一套接口。这就是"一切皆文件"真正的意思：统一接口，不是统一内容
 
-
 ### VFS：四层对象与一次多态
 
 "一切皆文件"能成立，靠的是 VFS 把五花八门的东西抽象成四层对象。记住这四层，你再看 /proc、/sys、/dev 就不会觉得神秘——它们只是挂了不同 file_operations 的文件系统。
@@ -147,10 +143,9 @@ epoll 自己也是一个 fd。eventfd 也是。socket 也是。它们都不是"�
 
 真正的"魔法"是 struct file 里那一个函数指针表。内核不认识"文件"和"socket"，它只调用 f_op->read_iter()，谁实现的谁负责。这就是 C 语言里的多态，也是 epoll 能监听任意 fd 的根本原因：它只需要调用目标对象的 ->poll()，问一句"你现在就绪吗"。
 
-
 include/linux/fs.h · 截选KERNEL
 
-```
+```c
 struct file_operations {
     ssize_t (*read_iter)(struct kiocb *, struct iov_iter *);
     ssize_t (*write_iter)(struct kiocb *, struct iov_iter *);
@@ -167,7 +162,7 @@ struct file_operations {
 
 arm64 上一次 read() 的寄存器约定ARCH
 
-```
+```text
 x8  = __NR_read (63)     // 系统调用号
 x0  = fd                 // 参数 1
 x1  = buf                // 参数 2
@@ -178,14 +173,13 @@ svc #0                   // 陷入内核，x0 带回返回值
 
 知道这一点，你就明白为什么系统调用"贵"：不是函数调用贵，而是**特权级切换 + 参数校验 + 用户态内存访问检查**贵。也明白为什么 Android 要把 Binder 一次调用塞进一个 ioctl——因为每穿过一次边界都要付这笔固定成本，能合并就合并。
 
-
 ### 阻塞与唤醒：让出 CPU 是主动行为
 
 这是全篇最重要的一节。初学者以为"阻塞"是线程被卡住了；真相是：**线程主动把自己的状态改成"睡眠"，然后调用调度器让出 CPU**。等条件满足时，另一个执行流（通常是中断处理或另一个线程）把它重新标记为可运行，并放进运行队列。
 
 wait_event 的核心动作（简化）KERNEL
 
-```
+```c
 // 伪代码：睡进等待队列，直到 condition 成立
 prepare_to_wait(wq, &wait, TASK_INTERRUPTIBLE);
 if (!condition)
@@ -208,7 +202,6 @@ HANDS ON / 动手
 
 Linux 有一点特别好：它把大量内部状态直接导出成了文件。你不需要装调试器、不需要编译内核，只要 cat 一个路径，就能看到某个线程此刻睡在哪个函数里。这一章把上一章的抽象全部落到你的手机上。
 
-
 ### 三个窗口：/proc、/sys、/dev
 
 **/proc内核的体检报告**
@@ -225,12 +218,11 @@ devtmpfs。字符设备与块设备以文件形式出现，如 /dev/binder、/de
 
 准备：一台 userdebug/eng 版本设备或 AOSP 模拟器，能 adb root。普通零售机上 /proc/<pid>/stack 会被 SELinux 挡住，看到的是权限拒绝而不是空文件——那不是你命令写错了。
 
-
 ### 实验一：亲眼看见 fd 表
 
 **EXP 01**任意设备 · 无需 root
 
-```
+```bash
 adb shell ls -l /proc/self/fd
 ```
 
@@ -240,17 +232,16 @@ adb shell ls -l /proc/self/fd
 
 在设备上执行（把 PID 换成你的 App）adb shell
 
-```
+```bash
 PID=$(pidof com.example.app)
 ls -l /proc/$PID/fd | head -20
 ```
-
 
 ### 实验二：线程就是 task 目录
 
 **EXP 02**任意设备 · 无需 root
 
-```
+```bash
 adb shell cat /proc/$PID/status | grep -E 'Tgid|Pid|Threads'
 adb shell ls /proc/$PID/task
 adb shell ps -T -p $PID
@@ -260,14 +251,13 @@ adb shell ps -T -p $PID
 
 接着看 voluntary_ctxt_switches 与 nonvoluntary_ctxt_switches。前者是"自己让出 CPU"（等锁、等 I/O、sleep），后者是"被调度器抢走"（时间片用完或被更高优先级抢占）。**如果 nonvoluntary 持续高速增长，说明这个线程在抢不到 CPU，问题不在代码逻辑而在系统负载。**
 
-
 ### 实验三：读内核栈，看见"它正睡在哪一行"
 
 这是我觉得最值回票价的操作。一个线程被阻塞时，内核栈会保留着导致它阻塞的调用链。cat .../stack 直接把这条链打印出来。
 
 **EXP 03**需 root（userdebug / 模拟器）
 
-```
+```bash
 adb root
 adb shell 'cat /proc/$(pidof com.example.app)/task/*/stack' 2>/dev/null
 ```
@@ -276,7 +266,7 @@ adb shell 'cat /proc/$(pidof com.example.app)/task/*/stack' 2>/dev/null
 
 真实形态的内核栈 · 已脱敏ROOT
 
-```
+```text
 [<0>] __switch_to+0x...        // 已经切走，停在这里
 [<0>] binder_thread_read+0x...
 [<0>] binder_ioctl_write_read+0x...
@@ -287,12 +277,11 @@ adb shell 'cat /proc/$(pidof com.example.app)/task/*/stack' 2>/dev/null
 
 如果你抓到一个主线程的栈里出现 do_epoll_wait，那说明它此刻空闲、正睡在 Looper 里等消息——这是健康状态。如果出现 futex_wait_queue 且很久不动，通常是**持锁等待**或死锁；如果出现 binder_thread_read 且用户态在等，说明是同步 Binder 调用阻塞。这条判断链比看 trace 名字更接近真相。
 
-
 ### 实验四：用 strace 看系统调用流水
 
 **EXP 04**需 root 或 userdebug 上的 strace
 
-```
+```bash
 adb shell su -c 'strace -f -p $(pidof com.example.app) \
   -e trace=epoll_wait,ioctl,read,write -tt'
 ```
@@ -300,7 +289,6 @@ adb shell su -c 'strace -f -p $(pidof com.example.app) \
 然后在 App 里点一下、滑一下。你会看到：空闲时 epoll_wait(..., -1) 长时间挂着，一有触摸事件或消息就返回；一次跨进程调用后跟着 ioctl(fd, BINDER_WRITE_READ, ...)。这就是「Framework 一次点击」的物理形态。
 
 **提醒：**strace 会让被跟踪进程变慢几十倍，别在性能测试里开。它的价值是看清"顺序"，不是测"耗时"。想看耗时用 perf 或 atrace。
-
 
 ### 值得记住的 /proc 路径
 
@@ -323,7 +311,6 @@ I/O MODEL / 核心章
 
 所有 I/O 问题都能拆成两段：**等设备就绪**，**把数据搬到用户空间**。很多人把这两段混成一件事，于是永远想不通为什么需要 epoll。这一章先把一段 read 走完，再回过头看"多路复用"到底复用了什么。
 
-
 ### 一次 read() 的完整旅程
 
 假设你从一个 socket 读数据，但数据还没到。这一行 read(fd, buf, len) 会依次穿过：
@@ -336,15 +323,13 @@ FIG. 3 — 阻塞读的时间线ONE THREAD
 
 | 模型                                 | 等就绪时谁在承担           | 代价 / 适用                                     |
 |------------------------------------|--------------------|---------------------------------------------|
-| **阻塞 I/O** blocking                | 调用线程睡在等待队列         | 最简单；一个线程只能管一个 fd。Andr
-oid 的 Binder 线程就是这么等的  |
+| **阻塞 I/O** blocking                | 调用线程睡在等待队列         | 最简单；一个线程只能管一个 fd。Android 的 Binder 线程就是这么等的  |
 | **非阻塞 I/O** non-blocking           | 没人等，立刻返回 EAGAIN    | 靠自己反复重试，纯轮询会烧 CPU；只在"顺便看一眼"时才有意义            |
 | **I/O 多路复用** select / poll / epoll | 一个线程睡在"多个 fd 的集合"上 | 一个线程管上万 fd，事件驱动；epoll 是 Linux 的最优解          |
 | **信号驱动** SIGIO                     | 内核发信号通知，不阻塞        | 异步感强，但信号处理限制多、易丢事件；实际很少用于高并发                |
 | **异步 I/O** POSIX AIO / io_uring    | 内核做完"等 + 拷"，再通知    | 真正一步到位；io_uring 是近年主流，是否在 Android 启用取决于内核配置 |
 
 把它们排在同一条时间线上，分界很清楚：前四种都是"同步 I/O"——数据拷贝阶段一定发生在你的线程里；只有最后一种把整件事都交给了内核。
-
 
 1983
 
@@ -370,7 +355,6 @@ oid 的 Binder 线程就是这么等的  |
 
 用一对共享内存环形队列提交与回收 I/O，几乎不产生系统调用，真正做到异步。
 
-
 ### select / poll 的三笔固定开销
 
 很多人背过"select 是 O(N)，epoll 是 O(1)"，却说不清 N 是什么、慢在哪一步。把三笔开销拆开就清楚了：
@@ -390,7 +374,6 @@ select 复制 fd_set 位图，poll 复制 pollfd 数组。**监听 8000 个 fd�
 三笔开销都随**监听总数**增长，而不是随**就绪数**增长。这就是症结：在"一万个连接、每秒只有几十个活跃"的场景里，99.9% 的工作是白做的。
 
 顺便修正一个流传很广的说法：epoll 不是严格 O(1)。epoll_wait 的复杂度是 **O(就绪数 k)**，epoll_ctl 的插入是 **O(log N)**。它真正的好处是把成本从"连接总数"换成了"活跃事件数"。
-
 
 LAB 01 / 成本可视化
 
@@ -420,7 +403,6 @@ SCAN COST · 每轮系统调用的实际接触面READY
 
 监听 **1 024** 个 fd、本轮只有 **1** 个就绪：select 与 poll 要检查 1 024 次、并把 1 024 份描述符来回搬两趟；epoll 只碰 1 个就绪项，**工作量差 1 024 倍**。连接数越大、活跃比例越低，这个差距越夸张。
 
-
 LAB 02 / 数据结构
 
 ## epoll 把"关注谁"变成了一份常驻的账本
@@ -436,7 +418,6 @@ struct eventpoll一个 epoll fd 的全部内核状态rbr · 红黑树：全部�
 **epitem**　一个 fd 对应一个 epitem，它同时在三处出现：红黑树节点 rbn、就绪链节点 rdllink、以及注册到设备等待队列时的回调参数。记住这三个身份，epoll 源码就不再绕。
 
 三个系统调用分工明确：**epoll_create1** 建账本；**epoll_ctl** 增删改条目；**epoll_wait** 只取"已就绪"的那一页。
-
 
 LAB 03 / 通知语义
 
@@ -461,7 +442,6 @@ EPOLL_WAIT 视角**就绪 · epoll_wait 返回**
 初始状态：注册时缓冲区已有 6 块，poll 发现就绪，直接入 rdllist
 
 LT：只要缓冲区还有数据，每次 epoll_wait 都会立即返回。**所以 LT 的读循环也必须读到 EAGAIN**，否则会变成 100% CPU 的忙等。
-
 
 ### 一个事件从网卡走到你的 events[]
 
@@ -489,7 +469,6 @@ LT 模式下，如果 ep_item_poll 复查发现仍然就绪，就把 epitem 再�
 
 **看出精髓了吗：**epoll 把"我关心什么"从**每次调用的参数**，变成了**内核里长期存在的状态 + 一条挂在设备上的回调**。所以等待期间内核什么都不用做，事件来了才动一下。这是 push 取代 pull 的经典范例。
 
-
 ### 五个会让你在生产环境掉坑的地方
 
 **1ET 不读到 EAGAIN**
@@ -514,14 +493,13 @@ EPOLLIN 只说"现在可以读，且至少有一个字节"。流式协议里一�
 
 补一个进阶点：多个线程同时 accept 同一个监听 fd，新连接到达会唤醒所有线程，只有一个成功，其余白白醒来——这是"惊群"。内核用 EPOLLEXCLUSIVE 让等待者只唤醒一个；旧版本则靠应用层加锁（Nginx 的 accept mutex 就是这个）。
 
-
 ### 写一个能跑的最小 epoll 服务器
 
 看完理论必须落一次地。下面这份代码没有框架、没有第三方库，全部依赖就是内核接口，正确实现了 ET 模式下的读空与退出去。
 
 epoll_echo.c · 完整可编译ET + NONBLOCK
 
-```
+```c
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -532,7 +510,6 @@ epoll_echo.c · 完整可编译ET + NONBLOCK
 #include <sys/epoll.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-
 
 #define MAX_EVENTS 64
 #define BUF_SIZE   4096
@@ -601,7 +578,6 @@ int main(int argc, char **argv) {
                 continue;
             }
 
-
             // 连接可读：必须处理 EPOLLERR / EPOLLHUP，否则 fd 会僵死
             if (evs[i].events & (EPOLLERR | EPOLLHUP)) {
                 epoll_ctl(ep, EPOLL_CTL_DEL, fd, NULL);
@@ -644,10 +620,12 @@ int main(int argc, char **argv) {
 
 **RUN**Linux / WSL / macOS
 
-```
+```bash
 cc -O2 -o epoll_echo epoll_echo.c
 ./epoll_echo 9000
+
 # 另一个终端
+
 nc 127.0.0.1 9000
 ```
 
@@ -655,7 +633,7 @@ nc 127.0.0.1 9000
 
 交叉编译到设备NDK
 
-```
+```bash
 $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang \
     -O2 -o epoll_echo epoll_echo.c
 adb push epoll_echo /data/local/tmp/
@@ -664,7 +642,6 @@ adb shell /data/local/tmp/epoll_echo 9000
 ```
 
 跑通之后做一次压力验证：开 200 个连接只让 3 个说话，观察 CPU 占用。LT 和 ET 各跑一遍，你会第一次"用手"感受到第 4.3 节那三笔开销的差别。
-
 
 05
 
@@ -680,10 +657,9 @@ FIG. 4 — Handler.post() 的物理路径JAVA → KERNEL
 
 反过来，当队列空、也没有定时消息时，MessageQueue.next() 会调用 nativePollOnce(ptr, -1)，一路走到 epoll_wait(epollFd, ..., -1)。**这个 -1 就是"永久等待"**；如果有延时消息，它会被换算成毫秒超时传给 epoll_wait——所以 Android 的 Looper 不需要额外的定时器线程，epoll 的超时就是它的闹钟。
 
-
 system/core/libutils/Looper.cpp · pollInner 简化重写AOSP
 
-```
+```cpp
 int Looper::pollInner(int timeoutMillis) {
     struct epoll_event eventItems[EPOLL_MAX_EVENTS];
     // 整个主线程的"睡眠"就发生在这一行
@@ -721,7 +697,6 @@ int Looper::pollInner(int timeoutMillis) {
 | **init 进程**        | signalfd + inotify | 把"收到信号"和"属性变化"都变成 fd 事件，一个循环处理完                           |
 | **SurfaceFlinger** | vsync + Binder fd  | 合成器主循环也睡在 epoll 上，等 vsync 与客户端请求                          |
 
-
 这张表值得贴在工位上。它说明一件事：**你在 Framework 层看到的"回调""监听""唤醒"，绝大多数在底层都是一次 fd 就绪。**理解了 epoll，你就有了从 Java 现象直接推到内核状态的能力。
 
 **顺手解释一个现象：**为什么"主线程有消息要处理"时，你抓 /proc/<pid>/task/<tid>/stack 常看到 do_epoll_wait？因为它在两次消息之间就是睡在那里的。如果它长期停在 futex_wait_queue，才说明它在等锁——那才是真问题。
@@ -734,7 +709,6 @@ int Looper::pollInner(int timeoutMillis) {
 
 你在 Java 层写的每一个"异步"，在下面都是某个 fd 上的一次 write；你看到的每一个"卡住"，在下面都是一个 task 睡在了某个等待队列上。这就是从 Framework 走向系统层的分界线
 
-
 06
 
 ROADMAP / 路线
@@ -744,7 +718,6 @@ ROADMAP / 路线
 以你的底子（15 年 Android、熟悉 Framework 调用链），最大的风险不是学不会，而是**从内核源码第一页开始读**，三周后放弃。正确的顺序是反过来的：先用工具建立"看得见"的手感，再补系统调用，最后才进源码，而且只读一条线。
 
 **如果你今天只有一个小时：**先看 1.1 那张对照表，再做实验三（读一次自己 App 的内核栈），然后读 4.3 与 4.4，最后看 5.1 的 post 链路。四段读完，你就已经能把日常现象翻译成内核状态了。
-
 
 W1–2
 
@@ -792,7 +765,6 @@ W9–12
 
 **学会标准**能画出一帧从 vsync 到 doFrame 的完整 fd 链路。
 
-
 ### 源码只读这九个函数
 
 fs/eventpoll.c 有上千行，但主干只有九个函数。按这个顺序读，一个下午能读完，而且不会迷失在锁和边界条件里。
@@ -804,8 +776,7 @@ fs/eventpoll.c 有上千行，但主干只有九个函数。按这个顺序读�
 | ep_insert            | epitem 怎么进红黑树？注册时那次 poll 调用干了什么？ |
 | ep_ptable_queue_proc | 回调是怎么挂到目标设备等待队列上的？               |
 | ep_poll_callback     | 事件发生时，谁把这笔账记进 rdllist？           |
-| do_epoll_wait      
-  | 没事件时线程怎么睡？超时怎么设？                 |
+| do_epoll_wait| 没事件时线程怎么睡？超时怎么设？                 |
 | ep_send_events       | 怎么把内核状态拷到用户态数组？                  |
 | ep_item_poll         | LT 的"重新挂回"是怎么实现的？                |
 | ep_free / ep_remove  | fd 关闭时，内核怎么自动清理注册？               |
@@ -823,7 +794,6 @@ fs/eventpoll.c 有上千行，但主干只有九个函数。按这个顺序读�
 **LKDLinux 内核设计与实现（Robert Love，第 3 版）**
 
 内核入门的最佳密度：进程、调度、中断、VFS 各一章，读完能建立整体结构感。它对应 2.6 内核，细节以源码为准。
-
 
 **man pagesman 2 / man 7**
 
@@ -846,7 +816,6 @@ Q1**同一个文件被 open 两次，得到 fd 3 和 fd 7。内核里有几个 s
 *A*一个 file、一个 inode，fd 只是别名 *B*两个 file、一个 inode *C*两个 file、两个 inode，各自独立 *D*一个 file、两个 inode，取决于文件系统
 
 **B。**每次 open 都创建一个 struct file（记录自己的偏移量 f_pos、标志、f_op），但同一个文件只有一个 inode。这就是为什么两个 fd 各自读互不影响偏移量，却能看见同一份内容。
-
 
 Q2**Linux 内核里，"进程"和"线程"的本质区别是什么？**
 
@@ -871,7 +840,6 @@ Q5**一万个空闲连接、每秒几十个活跃，为什么 epoll 仍高效？
 *A*因为红黑树查找是 O(1) *B*因为事件由设备回调推入就绪链表，等待时不扫描全部连接 *C*因为 epoll 用了多个内核线程并行扫描 *D*因为内核把数据提前拷贝进了用户态
 
 **B。**成本从"连接总数"变成"活跃事件数"。红黑树只负责注册与查找（O(log N)），跟每次等待的开销无关。
-
 
 Q6**Handler.post 之后，主线程从睡眠到执行，最关键的中间一步是？**
 

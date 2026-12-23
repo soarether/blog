@@ -9,16 +9,16 @@ tags: [Knowledge, Android, Framework]
 permalink: /kb/framework/00-android-framework-tutorial/
 ---
 {% raw %}
+
 # Android Framework 深入学习教程
 
 专为「熟悉 Java 的 Android App 工程师」定制 · 骨架 + 深度详解双模式 · 2026 版
 
 **这份教程怎么用？** 每一节都分两层：**骨架层**（直接展示，帮你 30 秒抓住脉络）和**详解层**（点击蓝色的 「📖 查看详细讲解」按钮展开，包含源码级原理、数据结构、调用链细节、命令实操）。 建议第一遍只读骨架建立地图，第二遍逐个展开详解精读。紫色按钮是详解内部的二级展开（源码细节级）。
 
-## 01你与 Framework 的距离
+## 01 你与 Framework 的距离
 
 先说结论：**App 程序员学 Framework 有巨大的先发优势**。因为 Framework 的上层（AMS、WMS、PMS、View、Handler……）几乎全是 Java 写的，你每天调用的那些 API，背后就是这些类的 public 方法。
-
 
 ### 你的知识盘点
 
@@ -30,18 +30,15 @@ permalink: /kb/framework/00-android-framework-tutorial/
 | 知道 Binder 是"IPC 工具"                        | Binder 的**四层架构**、AIDL 背后的代理-Stub 模式原理              |
 | Java 基础扎实（反射、动态代理、多线程）                     | JNI / Native 开发、C++ 基础语法阅读能力（只读不写，门槛低）             |
 
-
 详解 1.1 · 你的 Java 能力如何逐一映射到 Framework
 
 | Java 知识点                                | 在 Framework 中的真实用途                                                                                                                      | 你会在哪遇到它           |
 |-----------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|-------------------|
 | **反射（Class.forName / newInstance）**     | AMS 拉起 Activity 时并不知道你的类，通过 `Instrumentation.newActivity(cl, className, intent)` 用反射加载并实例化；Application 同理（`LoadedApk.makeApplication`）。 | 跟 Activity 启动流程必经 |
 | **动态代理（Proxy.newProxyInstance）**        | 理解 Binder 代理的思想雏形：Proxy 与 Stub 实现同一接口，客户端拿到的永远是"假对象"。插件化框架 hook `IActivityManager` 也是用动态代理包一层。                                          | Binder 专题、插件化     |
-| **ThreadLocal**                         | `Looper.sThreadLocal` 存每个线程自己的 Looper；`Choreographer.sThreadInstance` 同理。看懂它才能明白"为什么子线程不能 new Handler"。
-                                 | Handler 专题        |
+| **ThreadLocal**                         | `Looper.sThreadLocal` 存每个线程自己的 Looper；`Choreographer.sThreadInstance` 同理。看懂它才能明白"为什么子线程不能 new Handler"。| Handler 专题        |
 | **synchronized / volatile / Condition** | AMS、WMS 内部几乎每个 public 方法都带 `synchronized(this)`——system_server 里 Binder 线程池是并发的，服务内部必须串行保护状态。                                           | 所有系统服务源码          |
-| **接口 + Stub 模式**                        | AIDL 生成的 `<接口>.Stub` 本质就是"服务端实现载体 + transact 分发器"。
-                                                                                      | Binder 专题         |
+| **接口 + Stub 模式**                        | AIDL 生成的 `<接口>.Stub` 本质就是"服务端实现载体 + transact 分发器"。| Binder 专题         |
 | **enum / Builder 模式**                   | Framework 源码大量使用（如 `ClientTransaction` 的回调项、ProcessRecord 状态机）。                                                                         | 阅读时扫一眼即可          |
 
 详解 1.2 · JNI：Java 与 Native 的边界怎么读
@@ -51,7 +48,6 @@ Framework 里凡是类名带 `native` 前缀的方法（如 `MessageQueue.native
 1. **注册方式**：Framework 全部使用 `JNINativeMethod` 数组静态注册（见 `AndroidRuntime.cpp` 的 `startReg()` → `register_jni_procs(gRegJNI, ...)`），比 `JNI_OnLoad` 动态注册更整齐。
 2. **签名查找**：在源码里搜 `JNINativeMethod gMethods[]` 或直接搜 native 方法名字符串（如 `"nativePollOnce"`），就能找到对应 C++ 实现。
 3. **指针传递**：Java 对象与 C++ 对象互持的套路是"long 存指针"——Java 层一个 `long mNativePtr`，C++ 层 `reinterpret_cast<T*>(ptr)`。看懂这个模式，90% 的 JNI 边界代码都能看懂。
-
 
 详解 1.3 · C++ 只读能力最小集（一周速成）
 
@@ -63,7 +59,7 @@ Framework 里凡是类名带 `native` 前缀的方法（如 `MessageQueue.native
 - **AutoMutex _l(mLock)**：作用域锁，出作用域自动解锁，等价于 `synchronized`。
 - **头文件与实现分离**：读类先看 `.h` 里的成员变量和方法声明，再按需跳 `.cpp`。
 
-```
+```cpp
 // 一个典型的 Framework C++ 片段，认识以上几点后可以无障碍阅读：
 void MyService::onFirstRef() {          // 第一次被 sp 强引用时回调
     AutoMutex _l(mLock);                  // 作用域加锁
@@ -90,8 +86,7 @@ void MyService::onFirstRef() {          // 第一次被 sp 强引用时回调
 - **误区二：通读 AOSP**。AOSP 有上千万行代码，通读毫无意义。Framework 学习 = **带着问题精读关键调用链**。
 - **误区三：必须会 C++ 才能学**。核心专题（AMS/WMS/组件调度）90% 是 Java。C++ 只在 Surface 渲染底层和 Binder native 层才大量出现，可以后期按需补。
 
-
-## 02Android 系统架构总览
+## 02 Android 系统架构总览
 
 先在脑子里装一张"地图"。图中标红的部分就是本教程的主战场——**Framework 层**，它是 App 与内核之间的全部中间层。
 
@@ -106,17 +101,14 @@ void MyService::onFirstRef() {          // 第一次被 sp 强引用时回调
 - **system_server 进程**：Framework Java 代码的主宿主。AMS、WMS、PMS 等几乎所有系统服务都运行在这个进程里（由 Zygote 孵化）。
 - **zygote 进程**：所有 App 进程的"母亲"。它预加载了 Framework 资源和常用类，App 进程由它 fork 而来，因此共享这套预加载成果（这就是 App 启动快的原因之一）。
 
-
 详解 2.1 · Native 层的关键守护进程逐个认识
 
 | 进程 / 守护程序                                  | 职责                                                                                                     | 与 App 的关联                                          |
 |--------------------------------------------|--------------------------------------------------------------------------------------------------------|----------------------------------------------------|
-
 | `servicemanager`                           | Binder 的"DNS"：所有系统服务在这里注册名字，App 通过名字查到服务代理。handle 恒为 0。                                                | AMS/WMS 等启动时 `ServiceManager.addService()` 就是在跟它通信 |
 | `SurfaceFlinger`                           | 把所有 App 的 Surface 图层按 Z 序合成为最终画面，交给显示。                                                                 | 渲染专题的终点；掉帧分析常看它                                    |
 | `audioserver`（含 AudioFlinger）              | 音频混音与输出。                                                                                               | AudioTrack 底层对端                                    |
 | `lmkd`                                     | 低内存查杀守护：接收 AMS 设置的 oom_score_adj，内存吃紧时按分值杀进程（内核态 lowmemorykiller 已在 4.12+ 移除，改由用户态 lmkd + PSI 压力信号实现）。 | 你的进程"莫名其妙被杀"就是它干的                                  |
-
 | `installd`                                 | 以 root 权限替 PMS 做脏活：创建数据目录、dexopt（dex2oat）、文件权限调整。                                                      | APK 安装专题                                           |
 | `vold / netd / mediaserver / cameraserver` | 存储挂载 / 网络管理 / 媒体服务 / 相机服务。                                                                             | 对应各自的 Manager API                                  |
 | `logd`                                     | 日志守护，logcat 的后端，带日志量配额（超量的进程日志会被压缩丢弃，logcat 里显示 chatty）。                                               | 调试时发现日志"消失"先想到它                                    |
@@ -126,19 +118,16 @@ void MyService::onFirstRef() {          // 第一次被 sp 强引用时回调
 `SystemServer.run()` 分三批启动服务，优先级从高到低：
 
 | 批次            | 方法                         | 代表服务                                                                                                                                          | 特点                                                         |
-
 |---------------|----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------|
 | **Bootstrap** | `startBootstrapServices()` | Installer、ATMS/AMS、PowerManagerService、DisplayManagerService、**PackageManagerService**、UserManagerService                                     | 互相依赖、必须最先就位。任何一个抛异常，system_server 直接崩溃 → 手机会不断重启进 recovery |
 | **Core**      | `startCoreServices()`      | BatteryService、UsageStatsService、WebViewUpdateService                                                                                         | 基础支撑服务                                                     |
-
 | **Other**     | `startOtherServices()`     | **WindowManagerService**、InputManagerService、NotificationManagerService、LocationManagerService、AudioService、NetworkManagementService 等 100+ 个 | 依赖前面服务；WMS 会回调 `ams.setWindowManager(wms)` 互相绑定            |
 
 全部启动后通过 `mSystemServiceManager.startBootPhase()` 推进阶段值（PHASE_WAIT_FOR_DEFAULT_DISPLAY=100 → PHASE_LOCK_SETTINGS_READY=200 → PHASE_SYSTEM_SERVICES_READY=500 → PHASE_BOOT_COMPLETED=600），各服务在对应阶段做初始化。**开机广播 ACTION_BOOT_COMPLETED 是在 AMS.systemReady 之后的最后阶段发出的**——这也是第三方 App 开机自检的时机。
 
-
 详解 2.3 · 跨进程协作实例：一次 setNotification 走了哪些层
 
-```
+```text
 App 进程                              system_server 进程                 init/native
 ─────────────────────────────────────────────────────────────────────────────────
 NotificationManager.notify()
@@ -154,17 +143,20 @@ App 回到主线程继续跑   ←── reply ─────── 返回结�
 
 看懂这张图，"Framework 在干嘛"就有了具象：它就是一组运行在 system_server 里的 Java 服务对象，靠 Binder 收请求、靠 Handler 排队处理、靠 HAL 驱动硬件。
 
-
 详解 2.4 · 现在就能跑的观察命令
 
-```
+```bash
+
 # 看 zygote / system_server 进程（注意 system_server 的 uid=1000 system）
+
 adb shell ps -A | grep -E "zygote|system_server"
 
 # 枚举 ServiceManager 里注册的所有服务（数一数，100+ 个）
+
 adb shell service list
 
 # 看某个服务的接口与状态
+
 adb shell dumpsys -l            # 所有可 dump 的服务名
 adb shell dumpsys activity top  # 当前栈顶 Activity 的完整信息
 ```
@@ -173,8 +165,7 @@ adb shell dumpsys activity top  # 当前栈顶 Activity 的完整信息
 
 你调用 `startActivity()` 时，发生的事情是：**你的 App 进程 通过 Binder 把请求发给 system_server 进程里的 AMS，AMS 完成校验、栈管理等一整套逻辑后，再让 Zygote fork 出（或复用）目标进程**。这就是 Framework 日常工作的缩影：一切皆跨进程协作。
 
-
-## 03学习路线图（6 个阶段）
+## 03 学习路线图（6 个阶段）
 
 推荐总时长约 **3~4 个月**（每天 1~2 小时）。核心原则：**先 Java 后 Native，先主线后支线，每个专题配一个练手项目**。
 
@@ -195,7 +186,6 @@ adb shell dumpsys activity top  # 当前栈顶 Activity 的完整信息
 目标：跟完 Activity 启动全链路，理解生命周期由谁驱动
 
 精读 startActivity 调用链、ActivityRecord/TaskRecord/ActivityThread、ClientTransaction 机制（见 专题 6）。练手：hook startActivity 打印完整调用链。
-
 
 #### 阶段 4：WMS 与渲染管线（3 周）中等
 
@@ -224,13 +214,11 @@ VSYNC → Choreographer → ViewRootImpl → Surface → SurfaceFlinger 合成�
 - Day5：默画"电源键 → Launcher 显示"时序图，对照检查遗漏。
 - Day6-7：输出博客/笔记；用 `logcat | grep -E "Zygote|SystemServer"` 观察一次真机重启的日志顺序。
 
-
 #### 阶段 2（第 2~3 周）日常安排
 
 - 第 1 周：精读 AIDL 生成代码 + `Binder.java` / `Parcel.java`，写双向通信 Demo。
 - 第 2 周：向下追一层 JNI（`android_util_Binder.cpp`），理解 JavaBBinder 与 BinderProxy 的 native 指针；浏览 libbinder 的 `IPCThreadState.cpp` 主流程，不逐行。
 - 里程碑自测：能给同事讲清"transact 一次数据经过哪些缓冲、拷贝了几次、在哪里切换了进程与线程"。
-
 
 #### 阶段 3/4（第 4~9 周）
 
@@ -241,12 +229,10 @@ VSYNC → Choreographer → ViewRootImpl → Surface → SurfaceFlinger 合成�
 
 | 版本            | 关键变化                                                          | 对学习的影响                                                    |
 |---------------|---------------------------------------------------------------|-----------------------------------------------------------|
-| Android 8.0   | Treble 架构（HAL 独立进程）；Binder 异步事务缓冲减
-半限制                         | 读老文章时无感，不影响 Java 层主线                                      |
+| Android 8.0   | Treble 架构（HAL 独立进程）；Binder 异步事务缓冲减半限制                         | 读老文章时无感，不影响 Java 层主线                                      |
 | Android 9.0   | 生命周期调度改为 **ClientTransaction**（旧消息 LAUNCH_ACTIVITY 等被废弃）      | 老博客里"AMS 发 LAUNCH_ACTIVITY 消息"已过时，看 `EXECUTE_TRANSACTION` |
 | Android 10    | 引入 `ActivityTaskManager` 类；Usap 预 fork 进程池                    | AMS 职责开始拆分                                                |
 | Android 11    | **ATMS 正式拆分**（Task/栈管理归 ATMS，进程/服务/广播归 AMS）；Scoped Storage 落地 | 找 startActivity 主流程要去 `ActivityTaskManagerService`        |
-
 | Android 12    | **BLASTBufferQueue**（App 侧直接向 SF 提交缓冲）；SplashScreen API       | 渲染专题注意新旧两种提交路径                                            |
 | Android 13/14 | 预测性返回手势、UWB/健康等新服务、`ParsingPackageUtils` 替代旧 PackageParser    | PMS 专题看新解析器                                               |
 
@@ -261,8 +247,7 @@ VSYNC → Choreographer → ViewRootImpl → Surface → SurfaceFlinger 合成�
 - 问题级（做实战项目后）：给出一个线上现象（如"应用切后台再回来白屏了"），能列出 3 个可疑系统环节并给出验证命令。
 - 改造级（阶段 6 后）：能修改 AOSP 并验证，说明具备了工程师而非读者的能力。
 
-
-## 04专题 1：Binder —— Framework 的地基
+## 04 专题 1：Binder —— Framework 的地基
 
 难度：困难 · 建议投入：2 周 · 源码入口：frameworks/base/core/java/android/os/Binder.java
 
@@ -272,19 +257,17 @@ VSYNC → Choreographer → ViewRootImpl → Surface → SurfaceFlinger 合成�
 - **安全**：内核层校验调用方 UID/PID，进程身份无法伪造——这是 Socket 做不到的，也是 Android 权限体系的地基。
 - **易用**：面向对象的使用模型，调用远端方法像调用本地方法一样（得益于代理模式）。
 
-
 ### 4.2 四层架构：从你熟悉的代码往下挖
 
 ① Java 应用层：你写的 AIDL 接口 · Stub / Stub.Proxy（自动生成代码）② Framework Java 层：Binder / BinderProxy · Parcel · aidl 运行时③ Native 层：libbinder（IPCThreadState · ProcessState · BBinder/BpBinder）④ 内核层：/dev/binder 驱动（binder_mmap 一次拷贝 · red-black tree 管理节点）
 
 图 2 · Binder 四层架构。学习顺序建议：①→② 精读，③ 理解职责，④ 了解设计思想即可
 
-
 ### 4.3 核心心智模型：代理 - Stub 模式
 
 你写 AIDL 时系统生成的 `Stub` 和 `Stub.Proxy` 就是整个 Binder 世界的缩影：
 
-```
+```java
 // AIDL 自动生成的代码结构（简化），这就是 Binder 的灵魂：
 public static abstract class Stub extends Binder implements IMyService {
     // 服务端：继承 Stub，实现业务方法。onTransact 是 Binder 驱动回调的入口
@@ -299,7 +282,6 @@ public static abstract class Stub extends Binder implements IMyService {
         }
         return super.onTransact(code, data, reply, flags);
     }
-
 
     private static class Proxy implements IMyService {
         // 客户端：Proxy 把参数打包成 Parcel，通过 transact 发给驱动，阻塞等待结果
@@ -335,7 +317,6 @@ public static abstract class Stub extends Binder implements IMyService {
 | `binder_ref`    | 客户端进程对某个 node 的引用（handle 就是对 ref 的编号）                               |
 | `binder_buffer` | 从 mmap 缓冲中按事务分配的块，事务结束回收                                            |
 
-
 01. 客户端线程调用 `Proxy.getName()` → `BinderProxy.transact()`（Java）。
 02. JNI 进入 `android_util_Binder.cpp`，取出 BinderProxy 持有的 `native BpBinder` 指针。
 03. `BpBinder::transact` → `IPCThreadState::transact`：把请求写成 `binder_transaction_data`，放入 `mOut`。
@@ -347,7 +328,6 @@ public static abstract class Stub extends Binder implements IMyService {
 09. onTransact 写好 reply 返回，驱动把应答同样一次拷贝送回客户端进程。
 10. 客户端 `ioctl` 返回 `BR_REPLY`，解析 reply，方法返回。**全程客户端线程同步阻塞。**
 
-
 详解 4.2 · ServiceManager：Binder 世界的"DNS 服务器"
 
 - 它是 init 拉起的独立进程，地位特殊：客户端访问它不需要查询（**handle 固定为 0**）。
@@ -355,7 +335,6 @@ public static abstract class Stub extends Binder implements IMyService {
 - 客户端 `ServiceManager.getService("activity")`：向 SM 查询，拿回一个 **handle**，据此创建 `BinderProxy`。之后所有调用直接与目标进程通信，不再经过 SM（SM 只做"介绍人"，不做传话人）。
 - 查到的代理会被 Framework 缓存（`ServiceManager` 内部 sCache），所以 getService 通常只真正跨进程一次。
 - 权限：谁有资格注册什么名字由 `sepolicy` 和 allowlist 控制，App 是不能随意 addService 的——这就是系统服务的准入门槛。
-
 
 详解 4.3 · Java 层与 Native 层的桥接细节
 
@@ -367,7 +346,6 @@ public static abstract class Stub extends Binder implements IMyService {
 
 这就是"long 存指针"模式最大的应用场景。理解了它，`BinderProxy` 的 `finalize` 释放 native 资源、`linkToDeath` 的注册链路都能顺藤摸瓜。
 
-
 详解 4.4 · Parcel 序列化要点（面试与踩坑双料高频）
 
 - **4 字节对齐**：所有数据按 32 位对齐写入，连续 writeString("a") writeString("b") 中间有填充字节——所以 Parcel **不支持**用于持久化，只能进程间传输。
@@ -375,10 +353,9 @@ public static abstract class Stub extends Binder implements IMyService {
 - **writeStrongBinder**：打包的不是对象内容而是 `flat_binder_object`（实体/引用描述）。App 把自己的 Binder 对象传给 AMS（如 `IApplicationThread`），走的正是它——这就是"匿名 Binder"的传递原理，也是 ClientTransaction 能反向调 App 的基础。
 - **大小限制**：每个进程的 binder mmap 缓冲约 **1MB**，单次事务超过即抛 `TransactionTooLargeException`；Android 8.0 起异步（oneway）事务最多占用缓冲一半。实践建议：单次 IPC 数据 < 200KB，大列表改用分页/共享内存/文件描述符传递。
 
-
 详解 4.5 · 死亡通知与线程池细节
 
-```
+```java
 // 服务进程崩溃时，客户端如何感知？（App 保活/重连的标准姿势）
 IBinder binder = ServiceManager.getService("myservice");
 binder.linkToDeath(new IBinder.DeathRecipient() {
@@ -393,17 +370,20 @@ binder.linkToDeath(new IBinder.DeathRecipient() {
 - **线程池大小**：`ProcessState::self()` 默认 `setMaxThreads(15)`，加上驱动要求的启动线程，服务端最多约 16 个 Binder 线程并发处理 onTransact。
 - **oneway 的排序保证**：发往**同一目标节点**的异步事务按提交顺序串行执行（驱动 async todo 队列），所以 oneway 依然有序，但调用立即返回、可能后发先至返回结果。
 
-
 详解 4.6 · Binder 相关的调试手段
 
-```
+```bash
+
 # 看某进程的 Binder 线程池与事务统计
+
 adb shell dumpsys -l | grep binder        # 确认可用服务
 cat /sys/kernel/debug/binder/state        # 全局 binder 状态（老内核）
 cat /sys/kernel/debug/binder/failed_transaction_log
 
 # TransactionTooLargeException 排查：看 transaction_log 里 size 字段
+
 # 观察某个服务的 binder 使用（如 AMS）
+
 adb shell dumpsys activity --proto | head  # proto 版更快
 ```
 
@@ -413,7 +393,6 @@ adb shell dumpsys activity --proto | head  # proto 版更快
 - **默认是同步调用**：transact 会阻塞客户端线程，直到服务端 onTransact 返回。这也是为什么 AMS 里到处都是 Handler 异步消息——Binder 线程不能被长任务堵死。
 - **每个进程有一个 Binder 线程池**（默认约 16 个线程），服务端 onTransact 运行在 Binder 线程池而非主线程。
 
-
 ### 4.4 学习检验清单
 
 - ☐ 能手画一次跨进程调用的完整数据流（Client Proxy → 驱动 → Server 线程池 → 回传）
@@ -422,8 +401,7 @@ adb shell dumpsys activity --proto | head  # proto 版更快
 - ☐ 知道 AIDL 的 oneway 关键字、in/out/inout 方向标签的含义
 - ☐ 能解释为什么 Binder 只能一次拷贝（mmap 把用户空间和内核空间映射到同一块物理内存）
 
-
-## 05专题 2：启动流程三部曲（init → Zygote → SystemServer）
+## 05 专题 2：启动流程三部曲（init → Zygote → SystemServer）
 
 难度：中等 · 建议投入：1 周 · 源码入口：system/core/init/ · frameworks/base/core/java/com/android/internal/os/ZygoteInit.java
 
@@ -433,16 +411,13 @@ Linux Kernelinit 进程Zygote 进程system_server加载内核, 挂载分区解�
 
 图 3 · 系统启动时序：init 是所有进程的祖先，Zygote 是所有 Java 进程的父亲
 
-
 ### 5.2 三个进程各自干了什么
 
 | 进程                | 关键动作                                                                                                                                                                         | 源码位置                |
 |-------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------|
-
 | **init**          | 第一个用户态进程（PID=1）。解析 `init.rc` 启动脚本 → 挂载分区、启动守护进程（lmkd、servicemanager...）、以 service 方式拉起 Zygote。还负责监听子进程死亡并重启（属性触发器机制）。                                                        | `system/core/init/` |
 | **Zygote**        | ① 创建 App 进程用的 ART 虚拟机（JavaVM）；② `preload()` 预加载系统常用类（几千个）和资源；③ 进入 `runSelectLoop` 死循环，监听 socket，收到请求就 `fork()` 出 App/system_server 进程。                                       | `ZygoteInit.java`   |
 | **system_server** | Zygote fork 的第一个也是最重要的子进程。`startBootstrapServices()` 创建 AMS/PMS（先有 PKMS 才能解析 APK）→ `startCoreServices()` → `startOtherServices()`（WMS 等 100+ 服务）→ 最后进入 `Looper.loop()` 永不返回。 | `SystemServer.java` |
-
 
 详解 5.1 · 引导链全景：从通电到 init
 
@@ -450,17 +425,16 @@ Linux Kernelinit 进程Zygote 进程system_server加载内核, 挂载分区解�
 2. **Bootloader**（如 Qualcomm 的 XBL/abl）：初始化内存/外设，校验 boot 分区签名（AVB，Android Verified Boot），把 kernel + ramdisk 加载进内存并跳转。
 3. **Linux Kernel**：解压自解压，初始化调度器/内存/驱动，挂载 ramdisk 为根文件系统，最后 `start_kernel` 结束时启动第一个用户进程——**/init（PID=1）**。此后内核把"人间事务"全部交给 init。
 
-
 详解 5.2 · init 进程详解
 
 `system/core/init/main.cpp` 的 main() 分两阶段：
 
 - **第一阶段（FirstStageMain）**：挂载 /dev /proc /sys 等基础目录，加载内核模块，然后重启自己进入第二阶段（exec）。
 - **第二阶段（SecondStageMain）**：
-  
+
   1. **属性系统**：初始化 `property_service`（你用的 `adb shell setprop / getprop` 的后端，属性存储在共享内存 /dev/__properties__，进程间只读共享）。
   2. **解析 rc 文件**：`init.rc` + 各分区的 `*.rc`（如 vold.rc、zygote 由 `init.zygote64_32.rc` 定义）。语法四要素：
-     
+
      ```
      # 1. service 声明（init 要拉起的进程）
      service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote --start-system-server
@@ -468,14 +442,13 @@ Linux Kernelinit 进程Zygote 进程system_server加载内核, 挂载分区解�
          socket zygote stream 660 root system      # init 负责创建 socket 并通过 fd 传给子进程
          onrestart restart audioserver             # zygote 死了会连带重启这些服务
          onrestart restart zygote? no              # ...
-     
+
      # 2. action 触发器（条件满足时执行命令）
      on property:sys.boot_completed=1
          write /data/system/boot_complete 1
      ```
   3. **epoll 事件循环**：init 常驻监听属性变更、子进程 SIGCHLD（谁死了按 onrestart 策略处理并 reap）、socket 命令。
   4. **SELinux**：加载 sepolicy，之后所有进程受强制访问控制约束。
-
 
 详解 5.3 · Zygote 详解：App 进程的孵化器
 
@@ -485,10 +458,10 @@ Zygote 的可执行文件是 `app_process64`，入口main 会调 `AndroidRuntime
 2. **startReg()**：注册全部 Framework 的 JNI native 方法（gRegJNI 数组）。
 3. 调用 `ZygoteInit.
 main()`（Java 世界开始）：
-   
+
    1. `registerZygoteSocket()`：把 init 传来的 fd 包装成 LocalServerSocket，名字叫 "zygote"——AMS 将来往这个 socket 发"给我 fork 个进程"。
    2. `preload()`：
-      
+
       - `preloadClasses()`：读 `frameworks/base/config/preloaded-classes`（上千个高频类，由官方用真机启动统计自动生成），逐个 `Class.forName` 装入 ART。
       - `preloadResources()`：加载 framework-res.apk 的 drawable/layout/color 等系统资源。
       - `preloadSharedLibraries()`：加载 libandroid.so、libjnigraphics.so 等常用 so。
@@ -497,7 +470,6 @@ main()`（Java 世界开始）：
    4. `runSelectLoop()`：父进程进入死循环，监听 socket 等待 App 启动请求。
 
 **App 进程 fork 时发生了什么**：AMS `startProcess()` → `Process.start()` → 通过 socket 发参数（uid、gid、进程名、入口类 `android.app.ActivityThread`）→ Zygote `forkAndSpecialize`：fork 后子进程设置 uid/gid、进程名、SELinux 域，关闭 zygote socket，然后 `RuntimeInit` 反射调用 **ActivityThread.main()**——这就是你 App 进程的真正入口。
-
 
 💡 Usap（Android 10+）
 
@@ -524,14 +496,13 @@ SystemServer 里启动了 `Watchdog`：周期性检查关键线程（AMS/WMS/PMS
 
 fork 是 Linux 的写时复制（Copy-On-Write）：子进程直接继承 Zygote 已加载的 ART 虚拟机、预加载的类和资源**物理内存页**。上千个 App 进程共享同一份 Framework 预加载数据，既省内存又极大加速启动。理解这一点，你才能理解后面 App 进程"天生就带着 Looper 和 Context 雏形"的原因。
 
-
 ### 5.3 学习检验清单
 
 - ☐ 能完整讲述"按下电源键到桌面出现"的全流程（Boot ROM → Bootloader → Kernel → init → Zygote → system_server → Launcher）
 - ☐ 明白 App 进程的 main 方法入口是 `ActivityThread.main()`，且是由 Zygote fork 后反射调用的
 - ☐ 知道 `zygote` 服务的启动参数含义（--start-system-server 等）
 
-## 06专题 3：AMS 与四大组件的生命周期驱动
+## 06 专题 3：AMS 与四大组件的生命周期驱动
 
 难度：中等 · 建议投入：3 周 · 源码入口：frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java
 
@@ -539,10 +510,9 @@ fork 是 Linux 的写时复制（Copy-On-Write）：子进程直接继承 Zygote
 
 App 开发时你以为"Activity 在我的应用里"，但 Framework 视角是：**Activity 的"灵魂"（记录、状态、栈管理）活在 system_server 的 AMS 里，你的进程只是它的"肉体"（承载实例与 UI）**。AMS 通过 ClientTransaction 机制远程指挥你的进程执行 onCreate / onResume / onPause。
 
-
 ### 6.2 必须跟完的一条主线：startActivity 全链路
 
-```
+```java
 // 你在 App 里写：
 startActivity(intent);
 
@@ -560,7 +530,6 @@ YourActivity.startActivity()
                                   └─ WindowManager.addView(decorView)   // 触发专题4的渲染流程
 ```
 
-
 详解 6.1 · AMS 与 ATMS 的分工（Android 11+）
 
 | 服务                                   | 负责                                                     | 对外接口                   |
@@ -570,10 +539,9 @@ YourActivity.startActivity()
 
 两者都是标准 `SystemService`：包一个 `Lifecycle` 内部类，在 `SystemServer` 里 `new` 出来后 `sm.addService()` 注册。读代码时记住：**凡 Task/ActivityRecord 相关在 ATMS 树（wm/ 包），凡 ProcessRecord/ServiceRecord 相关在 AMS 树（am/ 包）**。
 
-
 详解 6.2 · App 进程从无到有：冷启动完整时序
 
-```
+```text
 system_server (AMS)                        App 进程（尚未存在）
 ────────────────────────────────────────────────────────────────
 1. 进程不存在 → ProcessList.startProcess()
@@ -608,12 +576,11 @@ main()
 5. **目标进程判断**：`ProcessRecord` 不存在 → 走 6.2 的冷启动；存在 → 直接发 Launch 事务。
 6. **Resume**：目标 Activity onResume 后上报 idle，AMS 继续做 stop 旧 Activity、trim 任务栈等收尾。
 
-
 详解 6.4 · ClientTransaction 机制（Android 9+ 的生命周期调度）
 
 旧版本每个生命周期回调都是一条独立消息（LAUNCH_ACTIVITY、RESUME_ACTIVITY……）；新版本改为**一次 Binder 传一个事务包**：
 
-```
+```java
 ClientTransaction {
     List<ClientTransactionItem> callbacks;   // 例: [LaunchActivityItem, ...]
     ActivityLifecycleItem finalState;        // 例: ResumeActivityItem（期望到达的最终状态）
@@ -626,7 +593,6 @@ ClientTransaction {
 
 好处：减少 Binder 往返次数 + 状态机化（AMS 只声明"我要它到达 Resumed"，App 侧自动补齐中间回调）。读懂这个类，四大组件的调度全部打通。
 
-
 详解 6.5 · ActivityThread 关键结构
 
 - **ActivityThread 不是 Thread**：它只是"App 进程在 Framework 层的管理者"类，其 main() 准备好主线程 Looper 后死循环。
@@ -635,7 +601,6 @@ ClientTransaction {
 - **ApplicationThread**：内部 Binder 存根（IApplicationThread.Stub），AMS 手里握着它才能随时指挥你的进程。
 
 详解 6.6 · Service / 广播 / Provider 的调度要点
-
 
 ##### Service
 
@@ -648,7 +613,6 @@ ClientTransaction {
 - 动态注册：ReceiverDispatcher 同样是 Binder 存根；静态注册：PMS 安装扫描时把 manifest 里的 receiver 收进 ResolveInfo 库，广播到达时 AMS 动态查询。
 - 发送后进入 **BroadcastQueue**（前台/后台两条队列），普通无序广播并行群发；**有序广播串行逐个投递**，每个接收者可 setResult 传递结果。
 - 超时：manifest 接收者前台 10s / 后台 60s，超时触发 ANR。
-
 
 ##### ContentProvider
 
@@ -666,7 +630,6 @@ ClientTransaction {
 | SERVICE / PREVIOUS_APP / HOME | 300~600      | 后台服务进程、刚切走的进程、桌面            |
 | CACHED                        | 900~999      | 缓存进程（LRU 淘汰首选）              |
 
-
 流程：组件状态变化（Activity resume、Service unbind 等）→ AMS `updateOomAdjLSP` 重算各进程 adj → 写入内核 `/proc/<pid>/oom_score_adj` → 内存吃紧时 **lmkd 收到 PSI 压力信号，从 adj 最高的缓存进程开始杀**。结论：**App 层的"保活黑科技"都是在对抗 AMS 的评分与 lmkd 的水位线，系统侧随时可以合法地杀你**——做后台任务的正解是前台服务 + WorkManager，而不是对抗。
 
 详解 6.8 · ANR 机制全解
@@ -679,15 +642,13 @@ ClientTransaction {
 | 广播（后台）      | 60s/接收者 | 同上                                            |
 | Provider 发布 | 10s     | publish 超时                                    |
 
-
 `appNotResponding()` 流程：收集所有进程栈（发 SIGQUIT，写 /data/anr/）→ 判断忽略策略 → 弹 ANR 对话框并杀进程。**读 ANR traces 的核心技巧：找到目标进程的 "main" 线程段，看状态是 Blocked（等锁，看 "waiting to lock <0x...> held by thread N"）还是 Runnable（CPU 忙，看栈在干什么）**。
 
 🔑 App 与 AMS 的通信是"双向 Binder"
 
-App → AMS：调用 `IActivityManager`（AMS 的代理）。  
-AMS → App：调用 `IApplicationThread`（每个进程注册给 AMS 的回调存根）。  
+App → AMS：调用 `IActivityManager`（AMS 的代理）。
+AMS → App：调用 `IApplicationThread`（每个进程注册给 AMS 的回调存根）。
 这套"双向通信 + Handler 消息化"的模式，是读懂所有系统服务（WMS、NotificationManagerService...）交互的通用范式。学会 AMS，等于学会了所有。
-
 
 ### 6.3 核心数据结构（AMS 侧）
 
@@ -704,7 +665,6 @@ AMS → App：调用 `IApplicationThread`（每个进程注册给 AMS 的回调�
 - Input 事件 5 秒无响应 / 前台广播 10 秒 / Service 前台 20 秒超时 → AMS 的 `appNotResponding`。
 - 本质：AMS 发一个延迟消息（如 INPUT_EVENT_TIMEOUT），如果事件在超时前被处理完就撤回消息；否则弹出 ANR 对话框并 dump 线程栈。理解它 = 理解"主线程为什么不能阻塞"的系统级原因。
 
-
 ### 6.5 学习检验清单
 
 - ☐ 能白板画出 startActivity 的进程交互时序图
@@ -712,7 +672,7 @@ AMS → App：调用 `IApplicationThread`（每个进程注册给 AMS 的回调�
 - ☐ 理解生命周期回调都是 AMS 发 Transaction 消息驱动的，不是 App 自己控制的
 - ☐ 能解释进程保活的原理边界（为什么 App 无法真正对抗 AMS 的低内存查杀）
 
-## 07专题 4：WMS 与渲染管线 —— 一帧画面的旅程
+## 07 专题 4：WMS 与渲染管线 —— 一帧画面的旅程
 
 难度：中等（Java 部分）/ 困难（SF 部分） · 建议投入：3 周 · 源码入口：ViewRootImpl.java · Choreographer.java · frameworks/native/services/surfaceflinger/
 
@@ -722,7 +682,6 @@ VSYNC 信号(16.6ms 一次)Choreographerinput→anim→draw测量布局绘制onM
 
 图 4 · 渲染管线：主线程负责"画什么"，RenderThread/SF 负责"怎么上屏"
 
-
 ### 7.2 关键概念拆解
 
 - **Window vs View**：View 是内容，Window 是"窗位"。每个 Window 在 WMS 侧对应一个 `WindowState`。Activity 的窗口由 `ViewRootImpl` 管理——它是 View 体系与 WMS 之间的唯一桥梁（跨进程后是 `IWindowSession`）。
@@ -730,10 +689,9 @@ VSYNC 信号(16.6ms 一次)Choreographerinput→anim→draw测量布局绘制onM
 - **Choreographer**：App 进程里的"节拍器"。注册 VSYNC 回调，每拍依次执行 INPUT → ANIMATION → TRAVERSAL(measure/layout/draw)。你调用的 `requestLayout()` / `invalidate()` 本质都是"向节拍器预约下一拍"。
 - **三重缓冲与掉帧**：主线程绘制超时 16.6ms 会怎样？Buffer 队列如何防撕裂？这是性能优化面试的核心素材。
 
-
 详解 7.1 · 一个窗口的诞生：从 setContentView 到 WMS
 
-```
+```text
 Activity.attach()
   └─ mWindow = new PhoneWindow(this)           // 每个 Activity 一个窗口对象
   └─ mWindow.setWindowManager(...)              // WindowManagerImpl (每个窗口一份, 持 parentWindow)
@@ -761,12 +719,10 @@ Activity.onResume 之后 makeVisible()
 
 详解 7.2 · performTraversals：三大流程的调度细节
 
-
 1. **relayout**：ViewRootImpl 调 `session.relayout()`，WMS 计算窗口最终尺寸并把 **SurfaceControl/真实 Surface 返回**给 App——App 拿到"画板"。
 2. **performMeasure**：根据窗口尺寸构造 DecorView 的 MeasureSpec（EXACTLY 屏幕宽高）→ 递归整棵树。你写的自定义 View 的 onMeasure 规则全部源于这一步的规格下传。
 3. **performLayout**：递归 setFrame 确定位置。
 4. **performDraw**：硬件加速下走 `mThreadedRenderer.draw(view)`（见 7.3）；软件绘制走 `Surface.lockCanvas → decor.draw(canvas) → unlock`。
-
 
 <!--THE END-->
 
@@ -780,20 +736,17 @@ Activity.onResume 之后 makeVisible()
 - **RenderThread（光栅化）**：`HardwareRenderer.syncAndDrawFrame()` 把 DisplayList 提交给 RenderThread，由 Skia（OpenGL/Vulkan 后端）执行指令生成像素，写入 GraphicBuffer，最后 `queueBuffer` 提交。
 - 这就是为什么**主线程死循环会卡 UI 但动画可能还在飘**（已提交帧仍可上屏），也是掉帧分析里 "UI Thread" 和 "RenderThread" 两条 track 要分开看的原因。
 
-
 详解 7.4 · BufferQueue 与三缓冲（防撕裂的本质）
 
 - **GraphicBuffer**：gralloc 分配的共享内存块，App（producer）写、SF（consumer）读，跨进程零拷贝（fd 传递 + dmabuf）。
 - **BufferQueue 状态机**：FREE → DEQUEUED（App 取出绘制）→ QUEUED（App 画完提交）→ ACQUIRED（SF 取走合成）→ FREE。经典队列 3 个 buffer：**三缓冲让 App 画第 N+2 帧时 SF 还在合成第 N 帧，流水线不空转，同时避免半成品撕裂**。
 - **BLASTBufferQueue（Android 12+）**：旧路径 App queueBuffer 要经 `Surface` 的 binder（IGraphicBufferProducer）逐次往返；新路径 App 侧直接把 buffer 塞进 `SurfaceSyncGroup/Transaction` 一次提交给 SF，减少往返、降低延迟。
 
-
 详解 7.5 · SurfaceFlinger 合成与 VSYNC 偏移
 
 - SF 收到 VSYNC(sf) 后：收集本周期所有已提交的 Layer → 决定合成方式 → 上屏。合成方式两种：**HWC（Hardware Composer）**：尽量把图层"叠加"（overlay plane）交给显示硬件，零 GPU 开销；叠不了的走 **Client 合成**：GPU 渲染一张合成图。
 - **VSYNC 偏移设计**：硬件 VSYNC 派生出两条相位——`VSYNC-app`（App 开始画，提前）与 `VSYNC-sf`（SF 开始合成，靠后），中间留给 App 绘制时间，避免"SF 在合成时 App 又改同一帧"。
 - 高刷屏（90/120Hz）的 VSYNC 周期随之缩短，Choreographer 的节拍自动适配（帧时长 16.6ms → 8.3ms）。
-
 
 详解 7.6 · 用 Perfetto 定位一次掉帧（实战步骤）
 
@@ -802,7 +755,7 @@ Activity.onResume 之后 makeVisible()
 3. 找一个 Janky frame，看三段耗时：`Choreographer#doFrame`（主线程干啥超时了？input/animation/traversal 哪段长）→ `RenderThread#DrawFrame`（录制/光栅化慢？查看过度绘制）→ SF 侧 `onMessageReceived / composite`（合成排队？）。
 4. FrameTimeline 会直接给出 Jank 类型：`App Deadline Missed`（App 没画完）/ `SurfaceFlinger Stuff`（SF 排队）——对症下药。
 
-💡 
+💡
 学习建议：从 invalidate() 追起
 
 不要直接啃 WMS（几万行）。推荐从你最熟的 `View.invalidate()` 开始逐层追：`invalidate → ViewParent.invalidateChild → ViewRootImpl.scheduleTraversals → Choreographer.postCallback → doTraversal → performDraw → draw(Software) / HardwareRenderer(SyncAndDraw)`。追完这一条链，渲染体系的骨架就全通了。
@@ -814,8 +767,7 @@ Activity.onResume 之后 makeVisible()
 - ☐ 知道 Surface、BufferQueue、SurfaceFlinger 三者的关系
 - ☐ 能用 Systrace 定位一次掉帧并指出卡在管线哪一环
 
-
-## 08专题 5：Handler 的 Framework 视角
+## 08 专题 5：Handler 的 Framework 视角
 
 难度：简单（你已经很熟） · 建议投入：3 天 · 源码入口：frameworks/base/core/java/android/os/
 
@@ -826,7 +778,6 @@ Activity.onResume 之后 makeVisible()
 - **IdleHandler**：消息队列空闲时回调，AMS / GC 等利用它做"闲时任务"。做启动优化（延迟初始化）的利器。
 - **native 层的 Looper**（`system/core/libutils/Looper.cpp`）：基于 epoll，Java MessageQueue 通过 nativePollOnce 与之联动——主线程"死循环"却几乎不耗 CPU 的原因（epoll 休眠，有消息才唤醒）。
 
-
 详解 8.1 · MessageQueue 的内部数据结构与调度
 
 - **Message 是链表节点**：`MessageQueue.mMessages` 指向链表头，按 `when` 升序插入。所以 postDelayed 不是"定时器"，而是"排进时间序链表，loop 到点才取"。
@@ -835,7 +786,7 @@ Activity.onResume 之后 makeVisible()
 
 详解 8.2 · native 层联动：epoll 才是"不耗 CPU"的真相
 
-```
+```cpp
 // Java MessageQueue 构造 → nativeInit → native Looper 构造：
 Looper(bool allowNonCallbacks) {
     mEpollFd = epoll_create1(EPOLL_CLOEXEC);   // epoll 实例
@@ -848,10 +799,9 @@ Looper(bool allowNonCallbacks) {
 
 结论：**主线程的"死循环"大部分时间阻塞在 epoll_wait 上，处于内核休眠态，CPU 占用为 0**。有消息（哪怕来自其他进程的 Binder 唤醒、input 事件 fd）才被唤醒处理。这也回答了经典面试题"主线程死循环为什么不 ANR 不费电"：ANR 是"消息处理慢"，不是"有消息循环"；费电与否看是否在休眠。
 
-
 详解 8.3 · 同步屏障的正确理解
 
-```
+```java
 // 屏障 = 一个 target 为 null 的特殊消息，插在队首
 MessageQueue.postSyncBarrier();          // @hide：App 层拿不到，framework 内部专用
 // next() 逻辑：遇到屏障(target==null)时，只允许取"异步消息"(msg.isAsynchronous())
@@ -863,7 +813,6 @@ mTraversalBarrier = mHandler.getLooper().getQueue().postSyncBarrier();      // �
 
 常见坑：屏障 post 后若异常路径没有 remove，消息队列永远只处理异步消息 → 主线程"假死"。排查这类"queue 卡住"问题时看 MessageQueue dump（`adb shell dumpsys activity` 的进程信息或调试器看 mMessages 链）。
 
-
 详解 8.4 · IdleHandler 与 framework 用法
 
 - `queueIdle()` 在队列空且将阻塞前调用；返回 true 表示保留监听，false 用完即删。
@@ -872,7 +821,7 @@ mTraversalBarrier = mHandler.getLooper().getQueue().postSyncBarrier();      // �
 
 详解 8.5 · Framework 的 Handler 使用范式（抄作业模板）
 
-```
+```java
 // system_server 几乎所有服务都是这个模板：Binder 线程收请求，专用线程串行处理
 class MySystemService {
     private final HandlerThread mWorkerThread = new HandlerThread("MyService");
@@ -894,7 +843,7 @@ class MySystemService {
 
 ```
 
-## 09专题 6：PMS 与资源体系
+## 09 专题 6：PMS 与资源体系
 
 难度：中等 · 建议投入：2 周 · 源码入口：frameworks/base/services/core/java/com/android/server/pm/
 
@@ -902,7 +851,6 @@ class MySystemService {
 - **权限系统**：权限的声明（manifest）→ 授予（install/运行时）→ 检查（checkPermission 走 Binder 查 system_server 侧的权限数据库）。理解它才能做权限相关的兼容适配。
 - **资源加载链**：`Resources → ResourcesImpl → AssetManager → native 层`，以及为什么同一个 APK 在不同设备能加载不同资源（资源配置限定符的匹配算法）。
 - **应用插件化的边界**：理解了 PMS 与资源加载，就明白插件化框架到底在 hook 什么，以及为什么 Android 官方一直在封堵这些路径。
-
 
 详解 9.1 · APK 安装全流程（一次 install 的完整旅程）
 
@@ -915,17 +863,15 @@ class MySystemService {
 7. **持久化**：`packages.xml`（每个包的 codePath、userId、权限、签名摘要）、`packages.list`；开机的"扫描已有包"就是把这些 xml 加载回来 + 重新 scan 各系统分区比对。
 8. **广播收尾**：发 `ACTION_PACKAGE_ADDED`（替换则 ADDED+REPLACED），Launcher 收到刷新图标。
 
-
 详解 9.2 · 权限系统的三层结构
 
 - **声明层**：manifest 的 uses-permission / 自定义 permission（permission 树、protectionLevel: normal/dangerous/signature）。
 - **授予层**：install-time 自动授予；危险权限走 `requestPermissions` → AMS/PermissionManagerService 弹窗 → 授予记录持久化；**signature 级**要求与声明方（或平台）同签名——比如系统级 API 的准入。
 - **执行层**：`checkSelfPermission` → Binder 查 system_server 侧内存中的权限表（App 侧不存真权限，防篡改）；**AppOps** 额外记录"使用次数/是否被用户单独关闭"（如定位的"仅本次允许"）。
 
-
 详解 9.3 · 资源加载：resId 如何变成一张图
 
-```
+```text
 // resId = 0x pptteeee：pp=package, tt=type, eeee=entry
 Resources.getString(R.string.hello)
   └─ ResourcesImpl / AssetManager (Java)
@@ -940,7 +886,6 @@ Resources.getString(R.string.hello)
 - **overlay / RRO**：运行时资源覆盖（手机厂商换主题色的机制），AssetManager2 里排在你的 apk 之前命中。
 - **Configuration 变更**：旋转屏幕 → AMS 下发 config change → App 侧 Resources 更新 Configuration → Activity 重建（或 onConfigurationChanged）。追这条链能彻底理解"为什么切语言会重建页面"。
 
-
 详解 9.4 · 插件化/热修复 hook 点一览（知原理即可，勿用于线上）
 
 | 目的             | hook 点                                                       | 现状                                                   |
@@ -950,8 +895,7 @@ Resources.getString(R.string.hello)
 | 资源注入           | AssetManager.addAssetPath（反射）构造插件 Resources                  | 新版本签名收紧，主流方案（如腾讯 Shadow）改宿主预埋                        |
 | 热修复            | 插桩（InstantRun 式）或修改 DexPathList 的 dexElements 顺序             | ART 校验（内联、deopt）使方案复杂化                               |
 
-
-## 10AOSP 源码阅读指南
+## 10 AOSP 源码阅读指南
 
 ### 10.1 获取源码（按需选一种）
 
@@ -967,23 +911,26 @@ Resources.getString(R.string.hello)
 - **符号跳转**：点击类名/方法名直接 XRef（谁引用了它/它引用谁）；`IActivityManager` 点进 aidl 能直达服务端实现。
 - **搜索语法**：支持 `file:ActivityThread.java` 限定文件、支持精确符号搜索。找系统服务实现最快的方式：搜 `"activity"` `ServiceManager.addService` 附近。
 
-
 详解 10.2 · 本地编译（阶段 6 预习）
 
-```
+```bash
+
 # 1. 拉源码（Linux/86GB内存16核起步更快，磁盘 ≥ 250GB）
+
 sudo apt install repo git
 mkdir aosp && cd aosp
 repo init -u https://android.googlesource.com/platform/manifest -b android-13.0.0_r1
 repo sync -c -j8                          # -c 只拉当前分支，省一半空间
 
 # 2. 编译（Soong: Blueprint → ninja）
+
 source build/envsetup.sh
 lunch sdk_phone_x86_64-userdebug          # 模拟器 target; 真机选对应 device 的 userdebug
 m -j16                                    # 全量编译, 数小时
 emulator                                  # 直接跑自编译镜像
 
 # 3. 改单模块快速迭代（例：改了 frameworks/base）
+
 m framework-minus-apex && adb sync && adb reboot   # 或重编 boot 迭代
 ```
 
@@ -992,7 +939,6 @@ m framework-minus-apex && adb sync && adb reboot   # 或重编 boot 迭代
 - **SELinux denial**：添加系统服务后起不来，先看 `adb shell dmesg | grep avc`，八成是 sepolicy 没配（需在 `system/sepolicy` 加 service_context 和 allow 规则）。
 - **API 检查失败**：改 frameworks/base 的 public API 会触发 api lint，需更新 `api/current.txt`（`m update-api`）。
 - **编译产物找不到**：镜像在 `out/target/product/<device>/`，system 镜像多拆分在 system.img/system_ext 等分区。
-
 
 详解 10.3 · 添加自定义系统服务的完整步骤清单
 
@@ -1003,10 +949,9 @@ m framework-minus-apex && adb sync && adb reboot   # 或重编 boot 迭代
 5. App 端获取：`IBinder b = ServiceManager.getService("hello")` → `IHelloService.Stub.asInterface(b)`。
 6. 验证：编译刷模拟器 → `adb shell service list | grep hello` → 调用测试。
 
-
 ### 10.2 必须记住的目录地图
 
-```
+```text
 aosp/
 ├── frameworks/base/            ★ 90% 的学习时间在这里
 │   ├── core/java/              ★ App 侧看到的 API：Activity、View、Handler、Binder...
@@ -1032,8 +977,7 @@ aosp/
 3. **验证**：用打日志 / 调试器 / strace 验证你的调用链理解（见下一节工具箱）。
 4. **输出**：写一篇博客或给同事讲一遍。讲不出来 = 没读懂。
 
-
-## 11调试与分析工具箱
+## 11 调试与分析工具箱
 
 Framework 学习不只有"读代码"一条路，**运行时观察往往比读代码更快建立认知**：
 
@@ -1043,49 +987,64 @@ Framework 学习不只有"读代码"一条路，**运行时观察往往比读代
 | `adb shell service list`       | 枚举全部 Binder 系统服务       | 看看 ServiceManager 里到底注册了什么                                                                    |
 | **Systrace / Perfetto**        | 可视化分析渲染、调度、Binder 耗时 ⭐ | [perfetto.dev](https://perfetto.dev) 在线打开，`adb shell perfetto` 抓取                             |
 | `am / pm 命令`                   | 模拟触发系统行为               | `am start -n pkg/.MainActivity`、`am force-stop`、`pm grant pkg.permission`                     |
-
 | `bugreport`                    | 一站式抓取全部系统状态            | `adb bugreport`，学习别人分析问题的报告结构                                                                 |
 | Android Studio 调试 Framework 代码 | 断点调试系统进程               | 配 AOSP 源码路径 + "Attach to Android Process" 选 system_server（需 userdebug 或模拟器）                   |
 | `watch Props` / `settings`     | 观察系统配置变化               | `adb shell settings get global`、`getprop`                                                     |
 
 详解 11.1 · dumpsys 重点输出解读
 
-```
+```bash
+
 # 任务栈全景（学 AMS 必看）
+
 adb shell dumpsys activity activities
+
 # 重点字段:
+
 #   Task N: affinity=xxx  → 任务栈
+
 #     * TaskRecord{... #id A=包名 U=0}      → Task
+
 #       * ActivityRecord{... tN}} ...       → 每个活动实例
+
 #   mResumedActivity: ActivityRecord{...}   → 当前前台
 
 # 内存（性能优化必看）
+
 adb shell dumpsys meminfo com.example.app
+
 # 重点: TOTAL PSS（总量）/ Java Heap / Native Heap / Graphics（GPU 纹理）/ Code
 
 # 进程优先级现状（保活/被杀分析必看）
+
 adb shell dumpsys activity processes | grep -A5 "OOMADJ"
 
 ```
 
 详解 11.2 · Perfetto 抓取与关键轨道
 
-```
+```bash
+
 # 抓 10 秒全量（渲染+调度+Binder+输入）
+
 adb shell perfetto -o /data/misc/perfetto-traces/trace.pftrace --time 10s \
   sched freq idle am wm gfx view input binder_driver
 adb pull /data/misc/perfetto-traces/trace.pftrace
+
 # 打开 ui.perfetto.dev 拖入，重点轨道：
+
 #   进程内: main 线程 / RenderThread / binder 线程池每条一条
+
 #   FrameLifecycle: 每帧的预期/实际完成时间, Jank 类型直接标注
+
 #   CPU: 看线程 R(运行)/D(不可中断IO)/S(睡眠) 状态与频率
+
 ```
 
 详解 11.3 · logcat 高级用法
 
 - 分 buffer：`logcat -b main -b system -b events -b crash`。**events buffer** 记录系统事件（am_proc_start、am_activity_launch_time、wm_* 等），分析启动/调度问题首选：`logcat -b events | grep am_proc_start`。
 - 关键 tag：`ActivityTaskManager: Displayed com.x/.MainActivity +1234ms`（官方启动耗时）；`lowmemorykiller`（进程被杀记录）；`chatty`（该进程日志超量被丢弃——日志"失踪"先查它）。
-
 
 详解 11.4 · ANR 排查标准流程
 
@@ -1097,7 +1056,7 @@ adb pull /data/misc/perfetto-traces/trace.pftrace
 
 详解 11.5 · 常用 am/pm/cmd 命令速查
 
-```
+```bash
 am start -n com.x/.MainActivity -e key val   # 带参启动
 am start-foreground-service -n com.x/.S      # 启动前台服务
 am broadcast -a android.intent.acti
@@ -1114,8 +1073,7 @@ getprop ro.build.version.sdk / setprop persist.debug.x y
 
 每天挑一个服务 `dumpsys` 一下，对照源码理解输出里的每一个字段。一个月后，你会拥有"看一眼系统状态就知道问题在哪"的直觉——这是 Framework 工程师最值钱的能力。
 
-
-## 12实战项目（由易到难）
+## 12 实战项目（由易到难）
 
 #### 项目 1：系统行为观察报告简单
 
@@ -1133,7 +1091,6 @@ getprop ro.build.version.sdk / setprop persist.debug.x y
 
 在模拟器（AOSP 模拟器源码环境）里给 SystemServer 添加一个自定义服务，注册到 ServiceManager，并写一个 App 通过 ServiceManager 查询调用它。走通"注册-获取-调用"全链路。
 
-
 #### 项目 5：ANR 分析实战中等
 
 故意制造主线程阻塞 ANR，用 traces 文件（或 bugreport）定位阻塞点；再分析一次 Service 超时 ANR 与广播 ANR。产出三种 ANR 的对比分析文档。
@@ -1144,7 +1101,7 @@ getprop ro.build.version.sdk / setprop persist.debug.x y
 
 详解 12.1 · 项目 2：双向 Binder 通信代码骨架
 
-```
+```java
 // IBookManager.aidl —— 注意 import 和 in/out 方向
 parcelable Book;
 interface IBookManager {
@@ -1177,23 +1134,25 @@ binder.linkToDeath(deathRecipient, 0);   // binderDied 里解除注册并 5s 后
 
 详解 12.3 · 项目 6：魔改 AMS 打印启动日志
 
-```
+```java
 // frameworks/base/services/core/java/com/android/server/wm/ActivityStarter.java
 // 在 executeRequest() 入口加：
 android.util.Log.e("MyFwk", "startActivity: " + intent + " caller=" + callerApp);
 
 # 编译单模块并跑模拟器：
+
 source build/envsetup.sh && lunch <模拟器target>
 m services && adb root && adb remount
 adb push out/.../services.jar /system/framework/  # 或直接 m 重打 system 镜像
 adb reboot
+
 # 验证：adb logcat -s MyFwk —— 你的日志出现在每次 startActivity 时
+
 ```
 
 跑通这一个闭环（改源码 → 编译 → 刷入 → 验证），你对 Framework 的理解会完成从"读书人"到"工程师"的质变。
 
-
-## 13学习资源清单
+## 13 学习资源清单
 
 ### 一手资料（最优先）
 
@@ -1210,7 +1169,6 @@ adb reboot
 | 渲染/Graphics  | `/docs/core/graphics`（SurfaceFlinger、HWC、vTSO 全在这里）                    |
 | 权限           | `/docs/core/permissions`                                               |
 | 存储/安装        | `/docs/core/storage`、`/docs/core/runtime`（ART/dexopt）                  |
-
 
 详解 13.2 · 搜索关键词模板（中文社区高效检索）
 

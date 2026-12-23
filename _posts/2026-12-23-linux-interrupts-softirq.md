@@ -9,6 +9,7 @@ tags: [Knowledge, Linux]
 permalink: /kb/linux/linux-interrupts-softirq/
 ---
 {% raw %}
+
 # Linux 中断与软中断：上半部与下半部
 
 网卡包到了、磁盘读完了、时钟走了一拍——硬件怎么"叫醒"内核？本篇拆解中断体系的完整分层：硬中断的极速响应、下半部的三种机制（softirq / tasklet / workqueue）、网卡收包的 NAPI 路径（衔接 I/O 栈篇的 epoll 事件源头），以及多核下的中断分发与调优。
@@ -31,14 +32,13 @@ permalink: /kb/linux/linux-interrupts-softirq/
 11. [陷阱清单](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#s11)
 12. [全图总结](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#s12)
 
-## 01为什么需要中断 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 01 为什么需要中断 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 如果没有中断，内核想知道"磁盘读完了没"只有两种办法：**轮询**（CPU 空转反复问，浪费到无法接受）或让设备自己等。中断机制让硬件具备**主动叫醒内核**的能力——事件驱动的物理基础。
 
 #### 硬件中断
 
 网卡、磁盘、键盘、时钟等外设通过中断控制器（APIC）向 CPU 发信号。异步：随时可能到来。
-
 
 #### 异常
 
@@ -50,7 +50,7 @@ CPU 之间互发的信号：TLB 刷新广播、调度迁移、停止机器（sto
 
 **📌 与系列前作的关系**epoll 事件从哪来？本篇给出答案：网卡 DMA 写好包 → 发硬中断 → 内核软中断收包 → socket 就绪 → epoll_wait 返回。I/O 栈篇的水，本篇来接。
 
-## 02硬中断的处理流程 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 02 硬中断的处理流程 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 设备（网卡/磁盘）硬件 IRQ 信号中断控制器 APIC路由到某 CPUCPU 打断当前执行流内核处理五步曲① 保存被打断进程的寄存器现场 → ② 查 IDT（中断描述符表）找处理函数③ 执行 driver 的 ISR（只做最紧急的事）→ ④ 标记下半部、退出时触发软中断⑤ 恢复现场：可能回到被打断的进程，也可能顺便调度（IRQ 结点是调度时机之一）
 
@@ -60,8 +60,7 @@ CPU 之间互发的信号：TLB 刷新广播、调度迁移、停止机器（sto
 - **ISR（中断服务程序）**：驱动注册的处理函数，铁律是**越快越好**——它执行期间同线其他中断可能被屏蔽；
 - **顶层的禁止/使能**：内核用 `local_irq_disable/enable` 保护极短临界区，长了会造成中断丢失与延迟毛刺。
 
-
-## 03中断上下文：为什么不能睡眠 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 03 中断上下文：为什么不能睡眠 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 "中断处理程序不能睡眠"是内核开发第一铁律，原因不是规定而是**数学**：
 
@@ -73,8 +72,7 @@ CPU 之间互发的信号：TLB 刷新广播、调度迁移、停止机器（sto
 - 推论：中断处理中**不能调用任何可能睡眠的函数**（mutex_lock、kmalloc 的 GFP_KERNEL、copy_from_user 等）；
 - 也正因此中断上下文**没有进程实体**——`top` 里看不到"中断进程"，只有 si/hi 时间占比列。
 
-
-## 04上半部 / 下半部哲学 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 04 上半部 / 下半部哲学 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 矛盾：ISR 必须快（否则屏蔽其他中断太久），但工作往往很多（收包、解析、递交给应用）。解法：**把工作劈成两半**。
 
@@ -84,8 +82,7 @@ CPU 之间互发的信号：TLB 刷新广播、调度迁移、停止机器（sto
 
 下半部有三个实现代际，共存至今、各有领地——这是本篇的核心考点：
 
-
-## 05软中断 softirq [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 05 软中断 softirq [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 softirq 是最早的下半部机制：**静态编译期定义**的一小组类型（不能动态加载），分布在哪些时机执行？——硬中断返回时、`ksoftirqd` 内核线程里、local_bh_enable 时：
 
@@ -98,7 +95,6 @@ softirq 是最早的下半部机制：**静态编译期定义**的一小组类�
 | `TASKLET_SCHED`         | 普通 tasklet         | 中      |
 | `SCHED / RCU / HRTIMER` | 调度、RCU 回收、高精度定时器   | 高      |
 
-
 ### 执行的两个舞台
 
 - **顺手做**：硬中断 ISR 返回前检查 pending 位图，有软中断就地执行（最快路径，但独占式——一次最多循环几轮）；
@@ -106,7 +102,7 @@ softirq 是最早的下半部机制：**静态编译期定义**的一小组类�
 
 **⚠️ 同类 softirq 不并发**同一类型的 softirq 不会在两个 CPU 同时跑（串行化保证），但**不同类型可以并发**——所以 NET_RX 与 NET_TX 能在多核并行，共享数据仍需锁或 RCU。
 
-## 06tasklet 与 workqueue [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 06 tasklet 与 workqueue [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 softirq 只有内核核心子系统在用，驱动开发者面对的是它的两个封装：
 
@@ -119,10 +115,9 @@ softirq 只有内核核心子系统在用，驱动开发者面对的是它的两
 
 决策树一句话：**需要睡眠 → workqueue；不睡且要求快 → tasklet（新代码建议用 threaded IRQ，见下）**。
 
-
 ### 现代方案：线程化中断
 
-```
+```c
 /* 上半部只做硬实时判断，重活丢给内核线程 —— 兼得低延迟与可睡眠 */
 request_threaded_irq(irq,
     my_hardirq_handler,   /* 上半部：返回 IRQ_WAKE_THREAD 表示需要后续 */
@@ -132,8 +127,7 @@ request_threaded_irq(irq,
 
 ps 里可见的 `irq/N-mydev` 线程就是它——实时系统（PREEMPT_RT）大量采用，把中断延迟变成可调度的线程优先级问题。
 
-
-## 07网卡收包全路径：NAPI [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 07 网卡收包全路径：NAPI [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 把本篇与 I/O 栈篇接通。高流量下"每个包一个硬中断"会把 CPU 打爆（中断风暴），NAPI（New API）的方案：**中断只敲一次门，然后轮询搬完一车货**。
 
@@ -143,8 +137,7 @@ ps 里可见的 `irq/N-mydev` 线程就是它——实时系统（PREEMPT_RT）�
 
 **📌 串起三篇**网卡包 → 中断（本篇）→ softirq 协议栈 → socket 就绪 → epoll 事件（I/O 栈篇）→ 进程被调度执行（调度器篇）→ 读写走 Page Cache（内存管理篇）。内核主线就此闭环。
 
-
-## 08多核中断分发：affinity / RSS / XDP [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 08 多核中断分发：affinity / RSS / XDP [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 单核收所有包会成为吞吐瓶颈。多核分发有三代技术：
 
@@ -154,13 +147,18 @@ ps 里可见的 `irq/N-mydev` 线程就是它——实时系统（PREEMPT_RT）�
 | 内核软件层 | **RPS / RFS**                 | 硬件不支持时，内核把包转到其他 CPU 处理（RFS 还保证转到应用所在 CPU，保缓存热度）   |
 | 早早期拦截 | **XDP**（eXpress Data Path）    | 包一进网卡驱动就执行 eBPF 程序：丢弃/转发/重写，快于协议栈——DDoS 清洗、负载均衡神器 |
 
-```
+```bash
+
 # 查看各 IRQ 在各 CPU 上的分布
+
 $ cat /proc/interrupts | grep eth0
+
 # 手动把网卡队列 IRQ 绑到指定核（降低业务核被软中断打扰）
+
 $ echo 2 > /proc/irq/48/smp_affinity     # 位掩码：0x2 = CPU1
 
 # 检查 RSS 多队列是否启用
+
 $ ethtool -l eth0        # Combined 8 = 8 个硬件收发队列
 $ ethtool -x eth0        # 查看哈希 indirection table
 
@@ -168,7 +166,7 @@ $ ethtool -x eth0        # 查看哈希 indirection table
 
 **💡 经典组合拳**高性能网关/代理标配：RSS 多队列分散收包 → 每个 IRQ 绑定专属核（irqaffinity 隔离）→ 应用线程也绑核到对应队列核（缓存亲和）→ 关键路径再上 XDP。全链路"一包一核到底"。
 
-## 09性能问题：si 风暴与单核打满 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 09 性能问题：si 风暴与单核打满 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 ### 症状识别
 
@@ -186,8 +184,7 @@ $ ethtool -x eth0        # 查看哈希 indirection table
 
 **📌 衔接调度器篇**ksoftirqd 以普通优先级运行，会被实时任务饿死——实时场景软中断延迟反而失控。反之软中断风暴也会挤占普通进程。中断处理与 CPU 调度共享同一块蛋糕，这是"隔离"思想的由来（cpuset 划分业务核/中断核）。
 
-
-## 10实战工具箱 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 10 实战工具箱 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 | 工具/文件                               | 用途                                    |
 |-------------------------------------|---------------------------------------|
@@ -199,17 +196,18 @@ $ ethtool -x eth0        # 查看哈希 indirection table
 | `/proc/net/softnet_stat`            | 第三列 = 因 budget 用尽而丢帧的次数（time_squeeze） |
 | `perf top -e irq:irq_handler_entry` | 追踪中断处理耗时分布                            |
 
-
 ### 一分钟定位中断瓶颈
 
-```
+```bash
 $ mpstat -P ALL 1 | awk '$3+0 > 50'        # 找出 %soft 超过 50% 的核
 $ cat /proc/interrupts | grep -E "eth0|NVMe" # 这些 IRQ 是不是都堆在那几个核？
 $ cat /proc/net/softnet_stat | awk '{print $3}'  # time_squeeze 在涨吗？
+
 # 是 → RSS/RPS 分流（第 8 章组合拳）
+
 ```
 
-## 11陷阱清单 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 11 陷阱清单 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 #### 中断里调用了睡眠函数
 
@@ -219,7 +217,6 @@ mutex/GFP_KERNEL/copy_from_user 在 ISR 或 tasklet 里 = 内核 Bug，可能死
 
 把所有 IRQ 绑到 CPU0"避免干扰"反而制造单核瓶颈。正确姿势是多队列 RSS + 均匀分布 + 与业务核隔离。
 
-
 #### ksoftirqd 被实时任务饿死
 
 软中断延迟在实时负载下失控。实时系统需把关键 IRQ 线程化并设高优先级（PREEMPT_RT 思路）。
@@ -228,12 +225,11 @@ mutex/GFP_KERNEL/copy_from_user 在 ISR 或 tasklet 里 = 内核 Bug，可能死
 
 加大 budget 只是让单个核每轮多干活，单核瓶颈依旧。根因是分发不均，RSS/RPS 才是药。
 
-## 12全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
+## 12 全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/56c6e3610cffe60ccff6f52b2b747fd0-9454b9a16db14334aab1897a0b726c43.html?t=6afd5256&sign=867f3758e7642c5e3943c079a2b48f85e8f8db2f#top)
 
 硬件事件：网卡收包 / 磁盘完成 / 时钟 tick / 键盘上半部：硬中断（微秒级，不可睡眠）应答硬件 · 标记数据 · 挂下半部 —— 快进快出下半部三选一：softirq（核心子系统）｜ tasklet（快但不睡）｜ workqueue（可睡）现代演进：request_threaded_irq 把下半部变成可调度的内核线程网卡主线：RSS 多队列 → NAPI 轮询 → NET_RX softirq → socket 就绪 → epoll（I/O 栈篇）XDP 在最前端拦截 · RPS/RFS 在软件层分流多核分发：RSS(硬件) > RPS/RFS(软件) > 单核排队(瓶颈)
 
 图 12-1：中断体系全景——从硬件事件到 epoll 事件
-
 
 ### 一句话记忆
 

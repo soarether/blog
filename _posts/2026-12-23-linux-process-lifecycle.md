@@ -9,6 +9,7 @@ tags: [Knowledge, Linux]
 permalink: /kb/linux/linux-process-lifecycle/
 ---
 {% raw %}
+
 # Linux 进程生命周期：僵尸、孤儿与退出清理
 
 承接《Linux 进程如何被创建，如何 Fork？》—— 本篇讲解进程的后半生：从 `exit()` 到内核 `do_exit()` 的完整清理链路，僵尸进程为什么必须存在、孤儿进程由谁领养，以及守护进程的双 fork 技法。
@@ -31,8 +32,7 @@ ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#s2)
 11. [常见陷阱清单](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#s11)
 12. [全图总结](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#s12)
 
-
-## 01进程的一生：五张状态图 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
+## 01 进程的一生：五张状态图 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 fork 教程讲了进程的"出生"，本篇聚焦"死亡"。先建立全局视野——Linux 内核用 `task_struct->state` 描述进程状态，完整的状态机如下：
 
@@ -42,7 +42,6 @@ TASK_RUNNINGR 运行/就绪TASK_INTERRUPTIBLES 可中断睡眠TASK_UNINTERRUPTIB
 
 | 状态  | 内核宏                   | 含义                                                     |
 |-----|-----------------------|--------------------------------------------------------|
-
 | `R` | TASK_RUNNING          | 正在 CPU 上运行，或在运行队列里等待被调度                                |
 | `S` | TASK_INTERRUPTIBLE    | 睡眠中，可被信号唤醒（绝大多数 IO/锁等待）                                |
 | `D` | TASK_UNINTERRUPTIBLE  | 不可中断睡眠（通常在等磁盘 IO），信号都杀不动——所以 `kill -9` 无效的进程先看是不是 D 状态 |
@@ -52,15 +51,13 @@ TASK_RUNNINGR 运行/就绪TASK_INTERRUPTIBLES 可中断睡眠TASK_UNINTERRUPTIB
 
 **📌 关键认知**进程"死亡"不是一个瞬间动作，而是**三段式**：执行退出（自己动手）→ 变僵尸（内核清理完资源，留个"档案"）→ 被收尸（父进程 wait 取档案后内核才释放最后的 task_struct）。死亡的三段中，有两段需要别人参与。
 
-
-## 02退出链路：exit() → do_exit() → 僵尸 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
+## 02 退出链路：exit() → do_exit() → 僵尸 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 无论进程是自己调用 `exit()`，还是被信号杀死，最终都会汇入内核的同一条清理链路——`do_exit()`。这是《内存管理》教程里"OOM Killer 杀进程"的下半场：
 
 用户态入口（四条路殊途同归）main return → exit(code)　|　任意线程调 exit_group()　|　收到致命信号　|　last thread exitsdo_exit(exit_code)　— 系统调用 exit_group() 进入内核exit_mm()　释放地址空间exit_files() 关闭文件描述符exit_fs() / exit_thread()exit_sem() 等 IPC 清理exit_shm() 分离共享内存exit_signals() 脱离线程组↑ 资源全部归还（对应内存管理教程：mm 引用计数减到 0 才真正回收页表与物理页）exit_notify() → 发 SIGCHLD 给父进程 → 状态置 EXIT_ZOMBIEdo_task_dead() → schedule() 让出 CPU，永不返回，等待 wait() 收尸
 
 图 2-1：do_exit() 清理链——资源归还后进程不会立刻消失，而是留成僵尸
-
 
 ### 清理链上最重要的三个动作
 
@@ -70,8 +67,7 @@ TASK_RUNNINGR 运行/就绪TASK_INTERRUPTIBLES 可中断睡眠TASK_UNINTERRUPTIB
 
 **⚠️ do_exit 有去无回**`do_exit()` 被标注为 `noreturn`：一旦进入，这个执行流永远不会返回用户态。exit 代码之后写的任何语句都是死代码。
 
-
-## 03僵尸进程：为什么必须存在 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
+## 03 僵尸进程：为什么必须存在 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 很多初学者把僵尸当成"系统的 bug"，恰恰相反——**僵尸机制是 Unix 设计中最精妙的部分之一**。核心问题：父进程通常需要知道子进程的结局（成功还是失败？退出码是多少？被哪个信号杀的？）。这个答案必须有人保存，等父进程来取。
 
@@ -87,10 +83,9 @@ TASK_RUNNINGR 运行/就绪TASK_INTERRUPTIBLES 可中断睡眠TASK_UNINTERRUPTIB
 
 父进程调用 wait()/waitpid() 读取退出状态后，内核才释放最后的 task_struct，PID 归还复用池。这叫"收尸"（reap）。
 
-
 ### 手动观察一个僵尸的诞生与消亡
 
-```
+```c
 /* zombie_demo.c —— 造一个 30 秒的僵尸 */
 #include <stdio.h>
 #include <unistd.h>
@@ -106,20 +101,21 @@ int main(void) {
 }
 ```
 
-```
+```bash
 $ gcc zombie_demo.c && ./a.out &
 child 12345 exiting now
 $ ps -o pid,ppid,stat,cmd -C a.out
     PID    PPID STAT CMD
   12344   12000 S    ./a.out            # 父进程：S 睡眠中
   12345   12344 Z    [a.out] <defunct>  # 子进程：Z 僵尸！cmd 变成 defunct
+
 # 30 秒后父进程退出，僵尸被领养→systemd 秒收尸，Z 消失
+
 ```
 
 **💡 三个反直觉结论**① `kill -9` 杀不死僵尸——它已经死了，信号发给谁？② 僵尸不占内存，只占一个 PID 和一小块 task_struct；③ 僵尸的责任方永远是**父进程**，不是子进程。
 
-
-## 04回收：wait / waitpid / SIGCHLD [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
+## 04 回收：wait / waitpid / SIGCHLD [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 ### 三个层次的处理方案
 
@@ -129,7 +125,7 @@ $ ps -o pid,ppid,stat,cmd -C a.out
 | 轮询检查 | `waitpid(-1, &status, WNOHANG)` | 非阻塞，没退出的立即返回 0，适合主循环里顺带收尸 |
 | 信号驱动 | 注册 SIGCHLD handler 内 waitpid    | 事件驱动，子进程退出时才处理；注意信号不排队！   |
 
-```
+```cpp
 /* 方案一：阻塞回收 + 解析退出状态 */
 int status;
 pid_t pid = waitpid(child_pid, &status, 0);
@@ -137,7 +133,6 @@ if (WIFEXITED(status))
     printf("正常退出，退出码 %d\n", WEXITSTATUS(status));
 else if (WIFSIGNALED(status))
     printf("被信号 %d 杀死\n", WTERMSIG(status));
-
 
 /* 方案三：SIGCHLD 事件驱动回收 —— 经典模板 */
 void sigchld_handler(int sig) {
@@ -153,14 +148,13 @@ sigaction(SIGCHLD, &sa, NULL);
 
 **📌 为什么 handler 里必须用 while 而不是 if**标准信号**不排队**：处理第一个 SIGCHLD 期间若又来了 3 个，最终只投递一次。用 `if` 一次只收一个尸，剩下的永远留在僵尸状态。while 循环把队列里的僵尸一网打尽，这是生产代码的固定写法。
 
-
 ### 退出状态的三种结局
 
 - `WIFEXITED`：正常退出，`WEXITSTATUS` 取 0-255 的退出码；
 - `WIFSIGNALED`：被信号终止，`WTERMSIG` 取信号编号（如 11 = SIGSEGV）；
 - `WIFSTOPPED`：仅在 `WUNTRACED` 下可见，作业控制用（Ctrl+Z 挂起）。
 
-## 05孤儿进程与领养机制 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
+## 05 孤儿进程与领养机制 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 僵尸是"孩子先死，父亲没收尸"；孤儿正好相反——**父亲先死，孩子还活着**。孤儿的处理比僵尸优雅得多：内核自动完成领养，孤儿本身完全无害。
 
@@ -175,7 +169,7 @@ sigaction(SIGCHLD, &sa, NULL);
 
 **📌 容器里的 PID 1 特殊性**容器内 PID 1 通常是应用本身。传统 init 会收割孤儿，但普通应用**不会自动 wait**——容器里孤儿变僵尸堆积是经典事故（如 shell 作为 PID 1 时需 `exec tini` 之类的 init 进程兜底）。
 
-## 06僵尸危害与排查实战 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
+## 06 僵尸危害与排查实战 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 ### 危害到底有多大
 
@@ -185,20 +179,23 @@ sigaction(SIGCHLD, &sa, NULL);
 - `fork()` 返回 -EAGAIN，服务雪崩；
 - ps/监控面板被 defunct 刷屏。
 
-
 ### 排查三板斧
 
-```
+```bash
+
 # 1. 找僵尸：统计 + 列出
+
 $ ps -eo pid,ppid,stat,cmd | awk '$3 ~ /^Z/'
   21001  20980 Z  [my_worker] <defunct>
   21002  20980 Z  [my_worker] <defunct>
 
 # 2. 锁定元凶：僵尸的 PPID 就是泄漏源头（20980 从不 wait）
+
 $ ps -p 20980 -o pid,ppid,cmd
   20980  1  /usr/bin/my_server      # ← 修它的 wait 逻辑，或重启它
 
 # 3. 监控告警
+
 $ watch -n 5 "ps -eo stat | grep -c '^Z'"    # 僵尸数量趋势
 ```
 
@@ -209,8 +206,7 @@ $ watch -n 5 "ps -eo stat | grep -c '^Z'"    # 僵尸数量趋势
 3. **杀不掉时查线程**：若父进程是 multithreaded，确保处理 SIGCHLD 的线程没被阻塞；
 4. **实在不能动**：用 `gdb -p` attach 到父进程手动调用 `(gdb) call (int)waitpid(-1, 0, WNOHANG)` 强行收尸（黑科技，运维老手最后手段）。
 
-
-## 07守护进程：双 fork 技法 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
+## 07 守护进程：双 fork 技法 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 守护进程（daemon）要在用户登出后依然常驻后台。它利用的正是本章的机制：**主动制造孤儿 + 脱离终端**。经典写法是"双 fork"：
 
@@ -218,8 +214,7 @@ $ watch -n 5 "ps -eo stat | grep -c '^Z'"    # 僵尸数量趋势
 
 图 7-1：双 fork 守护进程——两次退出 + 一次领养，制造一个"三无"进程
 
-
-```
+```c
 /* daemon.c —— 经典双 fork 模板 */
 pid_t pid = fork();
 if (pid > 0) _exit(0);        /* 父进程退出 → shell 提示符立即返回 */
@@ -236,8 +231,7 @@ if (fd > 2) close(fd);
 
 **💡 现代实践**日常开发很少手写 daemon：`systemd` service 的 `Type=forking` 或干脆前台运行（`Type=simple/exec`）让 systemd 托管；命令行工具用 `setsid cmd &` 或 `nohup cmd &` 一行搞定。但理解双 fork 是读懂 nginx/sshd 启动代码的必修课。
 
-
-## 08exit vs _exit vs pthread_exit [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
+## 08 exit vs _exit vs pthread_exit [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 | 函数                | 层级    | 清理动作                                         | 典型场景                     |
 |-------------------|-------|----------------------------------------------|--------------------------|
@@ -248,14 +242,13 @@ if (fd > 2) close(fd);
 
 **⚠️ 经典缓冲区事故**`printf("loading...")`（无换行，留在用户态缓冲区）之后 fork：父子各持有一份缓冲区副本，子进程退出若用 `exit()` 或 `return` 会再刷新一次 → 输出两遍 "loading..."。fork 后的子进程失败路径**必须用 _exit()**。
 
-
 ### 多线程进程的退出规则
 
 - 任意线程调 `exit()`/`_exit()` → **整个进程**所有线程立即终止；
 - 最后一个线程 `pthread_exit` 或 main return → 进程退出，退出码为 0；
 - main 线程先 return / pthread_exit，其他线程继续跑——"main 不等于进程"。
 
-## 09异常死亡：信号终止与核心转储 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
+## 09 异常死亡：信号终止与核心转储 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 信号是进程世界的"强制执行机制"。被信号杀死的进程同样走 do_exit 链路，但档案里记录的是"他杀"：
 
@@ -267,12 +260,11 @@ if (fd > 2) close(fd);
 | SIGCHLD (17) | 忽略      | ✅    | 子进程状态变化通知——僵尸机制的信号面               |
 | SIGSTOP (19) | 暂停      | ❌    | 与 SIGKILL 一样不可捕获，Ctrl+Z 的底层       |
 
-
 ### 核心转储（core dump）
 
 SIGSEGV、SIGABRT 等信号默认会让内核把进程死亡瞬间的**完整内存镜像**写到 core 文件（受 `ulimit -c` 和 `/proc/sys/kernel/core_pattern` 控制），供事后用 gdb 验尸：
 
-```
+```bash
 $ ulimit -c unlimited                       # 打开 core 转储
 $ cat /proc/sys/kernel/core_pattern          # core 文件路径模板
 /core.%e.%p
@@ -285,8 +277,7 @@ $ gdb ./crash_app /core.crash_app.12345
 
 **📌 一个易混淆点**`kill -9` 后进程**不会产生 core 文件**（SIGKILL 无 core），且进程没有机会执行任何清理代码。生产环境优雅停机应该用 SIGTERM：让进程把请求处理完、刷掉缓冲、注销注册中心后再退出。
 
-## 10实战工具箱 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
-
+## 10 实战工具箱 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 | 命令                               | 用途                                   |
 |----------------------------------|--------------------------------------|
@@ -297,17 +288,16 @@ $ gdb ./crash_app /core.crash_app.12345
 | `strace -e trace=wait4 -p <pid>` | 观察父进程是否在收尸、收尸返回值                     |
 | `cat /proc/sys/kernel/pid_max`   | PID 上限——估算僵尸风暴的"引爆时间"                |
 
-
 ### 退出码速查（shell 侧）
 
-```
+```bash
 $ ./myprog; echo $?        # $? 就是 waitpid 拿到的 WEXITSTATUS
 0    成功
 1-2, 126, 127   常见错误（127=命令不存在，126=无执行权限）
 >128             被信号杀死：$? = 128 + 信号编号（如 139 = 128+11 段错误）
 ```
 
-## 11常见陷阱清单 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
+## 11 常见陷阱清单 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 #### kill -9 杀僵尸？
 
@@ -333,8 +323,7 @@ kill -9 无效先看 STAT：D（不可中断 IO）是"活着但叫不醒"，Z �
 
 多线程程序中 main 提前 return 默认会终止整个进程；若想 main 退出后其他线程继续，用 pthread_exit 而非 return。
 
-
-## 12全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
+## 12 全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/47e2a220b815df29fadc940a70346465-78d27f684aee4fe98558e876ab201766.html?t=6afd4a55&sign=06c83b4953fb4ecfe17efe21322f806d54c32568#top)
 
 fork() 出生运行 / 睡眠exit() / 致命信号Z 僵尸（档案）父进程 wait()取走档案 → 内核释放 task_structX 彻底消亡，PID 复用父进程若先死：→ 被 PID 1 领养→ 孤儿自动收尸父进程不 wait：→ 僵尸堆积→ PID 泄漏→ fork 失败
 

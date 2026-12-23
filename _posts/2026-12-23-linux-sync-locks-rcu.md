@@ -9,6 +9,7 @@ tags: [Knowledge, Linux]
 permalink: /kb/linux/linux-sync-locks-rcu/
 ---
 {% raw %}
+
 # Linux 同步与锁：从自旋锁到 RCU
 
 内核是史上最大规模的并发程序：多核抢一个链表、中断打断持锁进程、softirq 与进程上下文互踩。本篇梳理内核同步的全家福——原子操作、自旋锁、互斥锁、读写锁、per-CPU，以及最优雅的发明 RCU：读不加锁的底气从何而来。
@@ -30,8 +31,7 @@ permalink: /kb/linux/linux-sync-locks-rcu/
 11. [实战工具箱](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#s11)
 12. [全图总结](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#s12)
 
-
-## 01谁和谁在竞争 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
+## 01 谁和谁在竞争 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
 内核的并发对手盘比用户态多得多：
 
@@ -49,12 +49,11 @@ N 个 CPU 同时跑内核代码，访问同一份全局数据。最经典的竞�
 
 **💡 用户态 vs 内核态的锁**用户态 pthread_mutex 睡眠由内核兜底；内核自己得"自力更生"——且还要面对"持锁时被中断打断"这种用户态不存在的难题。所以内核锁的选型与上下文强绑定（第 10 章矩阵）。
 
-
-## 02原子操作与内存屏障 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
+## 02 原子操作与内存屏障 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
 最简单的同步不需要锁——单条 CPU 指令天然不可分割：
 
-```
+```c
 /* 原子变量：基于 LOCK 前缀指令（x86: lock add/cmpxchg）*/
 atomic_t v = ATOMIC_INIT(0);
 atomic_inc(&v);                    /* 计数+1，多核安全 */
@@ -73,12 +72,11 @@ int old = atomic_cmpxchg(&v, expect, new);  /* v==expect ? v=new : 返回旧值 
 
 **⚠️ 反直觉点**x86 是强内存序（TSO），很多屏障在 x86 上是空操作（no-op），但你的代码可能在 ARM（弱序）上跑——**按规范写屏障，而不是按"x86 上测过了"**。这是并发 Bug 只在 ARM 服务器上复现的经典原因。
 
-
-## 03自旋锁：忙等的艺术 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
+## 03 自旋锁：忙等的艺术 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
 抢不到锁就原地空转（自旋），不放弃 CPU。适合**临界区极短**的场景——睡一觉再醒的开销（上下文切换 μs 级）远大于转几圈：
 
-```
+```c
 spinlock_t lock;
 spin_lock_init(&lock);
 
@@ -97,8 +95,7 @@ spin_unlock_irqrestore(&lock, flags);
 
 实现演进：TAS → ticket lock（排队公平）→ **qspinlock**（排队自旋于本地缓存行，多核扩展性最好，x86 默认）。
 
-
-## 04互斥锁与信号量：睡一会再抢 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
+## 04 互斥锁与信号量：睡一会再抢 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
 临界区长、或可能睡眠的场合，用会睡的锁：抢不到就挂起，锁释放时被唤醒——不浪费 CPU，代价是两次上下文切换。
 
@@ -112,15 +109,14 @@ spin_unlock_irqrestore(&lock, flags);
 
 **📌 内核 mutex 的混合策略**先自旋一小会儿（乐观自旋），不行再睡——兼得两者之长。用户态的 futex（fast userspace mutex）同理：无竞争时纯用户态原子操作完成，有竞争才陷内核睡眠——pthread_mutex 的高性能根基。
 
-
-## 05读写锁与 seqlock [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
+## 05 读写锁与 seqlock [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
 读多写少的数据（路由表、配置），允许多读者并行：
 
 - **rwlock / rw_semaphore**：读者共享、写者独占。缺点：写者可能饿死（读者源源不断）→ 有 prefer-write 变体；
 - **seqlock（顺序锁）**：更激进——读者不用锁，读前后各查一次序列号，**不一致就重读**（写者永不等待）。适合数据小、读频繁、偶发重读无伤的场景（jiffies、时间数据）。
 
-```
+```c
 /* seqlock 读侧：循环直到读到一致快照 */
 unsigned seq;
 do {
@@ -129,8 +125,7 @@ do {
 } while (read_seqretry(&sl, seq));   /* 序列号变了？重读 */
 ```
 
-
-## 06死锁：规则与检测 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
+## 06 死锁：规则与检测 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
 死锁四条件（互斥、持有等待、不可剥夺、循环等待）在内核里花样繁多：
 
@@ -140,12 +135,11 @@ do {
 
 **💡 lockdep：内核的锁体检仪**CONFIG_PROVE_LOCKING 开启后，内核实时记录所有锁的获取顺序历史图，**预测**潜在死锁（哪怕这次没发生）并当场告警。开发内核模块必开；用户态对应的有 ThreadSanitizer。
 
-
-## 07per-CPU：最好的锁是没有锁 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
+## 07 per-CPU：最好的锁是没有锁 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
 比优化锁更狠的思路：**让竞争根本不发生**——每个 CPU 一份独立副本，只动自己那份：
 
-```
+```c
 DEFINE_PER_CPU(int, my_counter);
 
 this_cpu_inc(my_counter);        /* 本核计数+1：零锁零竞争 */
@@ -158,8 +152,7 @@ for_each_possible_cpu(cpu)
 
 内核无处不在：`per_cpu 变量`（统计计数）、每 CPU 运行队列（调度器篇）、每 CPU 页缓存快照、SLUB 的本地 freelist（内存管理篇）。代价：占内存（核数倍）、汇总要遍历——**写多读少的统计场景完美契合**。
 
-
-## 08RCU：读侧零开销 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
+## 08 RCU：读侧零开销 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
 内核大量数据结构是"读爆炸多、写很少"（路由表、dentry 树、模块列表）。加锁再便宜也是开销——RCU（Read-Copy-Update）直接让**读侧零锁零原子零内存屏障**：
 
@@ -169,10 +162,9 @@ for_each_possible_cpu(cpu)
 
 安全性证明的核心：**写者不删数据，只换指针**。拿到旧指针的读者依然安全（旧对象还在）；新读者通过新指针看到新数据。"删除"被推迟到确定无人再持有旧指针的时刻。
 
+## 09 RCU 实践：宽限期 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
-## 09RCU 实践：宽限期 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
-
-```
+```c
 /* 同步等待：阻塞到宽限期结束（进程上下文专用）*/
 synchronize_rcu();          /* 之后旧数据确定无读者 */
 kfree(old);
@@ -190,8 +182,7 @@ srcu_read_unlock(&ss, idx);
 - **何时不该**：读写各半（复制成本大于收益）、数据无法原子替换；
 - 内核日常：路由表、fd 表、dentry、模块链表、NAPI、selinux 状态——`git grep rcu_dereference | wc -l` 数以万计。
 
-
-## 10选型矩阵：什么场景用什么锁 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
+## 10 选型矩阵：什么场景用什么锁 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
 | 场景          | 推荐                  | 理由             |
 |-------------|---------------------|----------------|
@@ -205,8 +196,7 @@ srcu_read_unlock(&ss, idx);
 
 **📌 衔接中断篇**中断上下文（ISR/softirq/tasklet）只能用：原子操作、自旋锁（irqsave 版）、RCU 读者——**一切会睡眠的同步原语都禁止**。这张矩阵是内核模块开发的第一道安全门。
 
-
-## 11实战工具箱 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
+## 11 实战工具箱 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
 | 工具                            | 用途                              |
 |-------------------------------|---------------------------------|
@@ -219,8 +209,7 @@ srcu_read_unlock(&ss, idx);
 
 **💡 用户态映射**pthread_mutex=futex（无竞争纯用户态）、pthread_rwlock、std::atomic、thread sanitizer。读内核锁的设计再回看用户态锁，会突然看懂它们"为什么这么设计"。
 
-
-## 12全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
+## 12 全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/4d95b5db250a9dfcd2061d7532caf98b-e47f20e1715045e9aa6f1fdfff711709.html?t=6afd52eb&sign=0aa7d2a8f1bd224d96e74c2ac90cf271aea37c7f#top)
 
 目标：保护共享数据 —— 但更好的做法是消灭共享自旋锁忙等 · 临界区极短 · 可用于中断互斥锁 / 信号量睡眠 · 临界区长 · 仅进程上下文读写系：rwlock/seqlock读并行 · 读多写少per-CPU：每核一份副本统计场景 · 零竞争 · 汇总时遍历RCU：读零锁 · 写复制换指针宽限期后回收 · 内核读路径的基石阶梯：能不用锁 → 用 per-CPU → 用原子 → 读写锁 → RCU → 普通锁，成本逐级上升
 

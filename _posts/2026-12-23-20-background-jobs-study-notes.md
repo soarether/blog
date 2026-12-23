@@ -9,30 +9,28 @@ tags: [Knowledge, Android, Framework]
 permalink: /kb/framework/20-background-jobs-study-notes/
 ---
 {% raw %}
+
 # 后台任务源码走读：JobScheduler / Doze / App Standby
 
 schedule() → 约束仲裁 → bind → onStartJob()　·　基于 AOSP `main` 分支（2026-11 快照，经 aosp-mirror GitHub 镜像取证），代码有删减、行号以实际源码为准
 
-取证说明（2026-11 main 分支） ① JobScheduler 的服务端与 API 代码已整体迁入 **jobscheduler mainline 模块（APEX）**，老路径 `frameworks/base/services/core/java/com/android/server/job/…` 在 main 分支已 404，实际路径前缀为 `apex/jobscheduler/service/java/com/android/server/job/…`（API 层在 `apex/jobscheduler/framework/java/android/app/job/…`）。  
-② `DeviceIdleController`（Doze 状态机）同样在 APEX 内：`apex/jobscheduler/service/java/com/android/server/DeviceIdleController.java`。  
+取证说明（2026-11 main 分支） ① JobScheduler 的服务端与 API 代码已整体迁入 **jobscheduler mainline 模块（APEX）**，老路径 `frameworks/base/services/core/java/com/android/server/job/…` 在 main 分支已 404，实际路径前缀为 `apex/jobscheduler/service/java/com/android/server/job/…`（API 层在 `apex/jobscheduler/framework/java/android/app/job/…`）。
+② `DeviceIdleController`（Doze 状态机）同样在 APEX 内：`apex/jobscheduler/service/java/com/android/server/DeviceIdleController.java`。
 ③ 老面试题"job 超时 10 分钟"已过时：源码中不再有固定的 `JOB_TIMEOUT`，改为 `RUNTIME_MIN_GUARANTEE_MS = 10 分钟`（最低执行保障）+ `RUNTIME_FREE_QUOTA_MAX_LIMIT_MS = 30 分钟`（守配额应用的上限），详见第 5 章。
 
-
-## 00全链路鸟瞰
+## 00 全链路鸟瞰
 
 一句话概括：**App 通过 Binder 把一个带约束的 JobInfo 交给 system_server 里的 JobSchedulerService；它把任务包装成 JobStatus 排进待命队列，由一打 controller 持续裁决"约束是否满足"；一旦全部满足，就由 JobServiceContext bind 到 App 进程的 JobService 回调 onStartJob()，用系统持有的 partial wake lock 兜底，跑完 jobFinished() 交还。**而 Doze 与 App Standby Bucket 则从"设备什么时候允许干活""这个 App 一天配额多少"两个更高维度做节流。
-
 
 App 进程JobScheduler.schedule()JobSchedulerServicesystem_server 单例mPendingJobQueue 就绪队列controllers（均 extends StateController）ConnectivityControllerTimeControllerBatteryControllerIdleControllerStorageControllerBackgroundJobsControllerDeviceIdleJobsControllerQuotaControllerContentObserverControllerPrefetch/Flexibility/…外部输入：ConnectivityManager / BatteryManager /UsageStats(bucket) / DeviceIdleController(Doze)StateChangedListeneronControllerStateChanged()JobServiceContext × 并发槽位bindService → onStartJob() → wake lock由 JobConcurrencyManager 统一分配App 的 JobServiceonStartJob() / onStopJob()jobFinished() 回报Binder注册 JobStatus约束满足 → onControllerStateChanged()maybeRunPendingJobs()bindjobFinished()
 
 图 1 · JobScheduler 顶层架构：controllers 感知系统状态，就绪后经 StateChangedListener 回流到调度核心，由 JobServiceContext 执行
 
-三个易混角色，先分清 **JobSchedulerService**（常缩写 JSS）：system_server 里的调度大脑，管理所有 JobStatus。  
-**JobServiceContext**：执行槽位。每个槽位同一时刻只跑一个 job，负责 bind 到目标 App。  
+三个易混角色，先分清 **JobSchedulerService**（常缩写 JSS）：system_server 里的调度大脑，管理所有 JobStatus。
+**JobServiceContext**：执行槽位。每个槽位同一时刻只跑一个 job，负责 bind 到目标 App。
 **JobService**：App 侧继承的组件，跑在 App 进程里，onStartJob() 是干活的入口。
 
-
-## 01为什么需要 JobScheduler（对比 AlarmManager / Service）
+## 01 为什么需要 JobScheduler（对比 AlarmManager / Service）
 
 设计动机在 JobScheduler（API 21）出现之前，Android 后台只有两个原始工具：
 
@@ -43,7 +41,6 @@ JobScheduler 的核心思想是**把"任务"与"时机"解耦**：App 只声明"
 
 | 机制             | 本质                  | 约束能力              | 进程死后存活                    | 典型用途             |
 |----------------|---------------------|-------------------|---------------------------|------------------|
-
 | `AlarmManager` | 内核定时唤醒（RTC/elapsed） | 无（纯时间触发）          | 是（重启需重注册）                 | 精确闹钟、到点必达的提醒     |
 | `startService` | 拉起进程直接干活            | 无，且受后台启动限制        | 否                         | 前台服务类即时工作        |
 | `JobScheduler` | 声明式约束 + 系统择机        | 网络/充电/空闲/配额/内容变更… | 是（持久化到 /data/system/job/） | 同步、上传、清理等可延迟工作   |
@@ -51,15 +48,13 @@ JobScheduler 的核心思想是**把"任务"与"时机"解耦**：App 只声明"
 
 WorkManager 与 JobScheduler 的关系 WorkManager 不是新的系统服务，而是 Jetpack 在应用层做的**兼容分发**：API 23+ 设备上最终就是调 `JobScheduler`（`SystemJobScheduler`）；API 21~22 走 GCMNetworkManager；更老设备走自己的 AlarmManager + BroadcastReceiver 兜底实现。所以在现代设备上，WorkManager 的任务最终也会出现在 `dumpsys jobscheduler` 里，包名是 WorkManager 的进程、jobId 是它内部分配的。
 
-
-## 02使用方式与 JobInfo 构建
+## 02 使用方式与 JobInfo 构建
 
 apex/jobscheduler/framework/java/android/app/job/JobInfo.java · JobScheduler.java
 
 客户端 API 面非常薄：`JobInfo.Builder(jobId, componentName)` 描述任务，`JobScheduler.schedule()` 提交。`schedule()` 的返回值只有两个：`RESULT_SUCCESS = 1` / `RESULT_FAILURE = 0`（JobScheduler.java:136-140）。
 
-
-```
+```java
 JobScheduler js = context.getSystemService(JobScheduler.class);
 int r = js.schedule(new JobInfo.Builder(1001,                      // jobId，同包内唯一
         new ComponentName(ctx, SyncJobService.class))          // 必须是 JobService 子类
@@ -74,10 +69,9 @@ int r = js.schedule(new JobInfo.Builder(1001,                      // jobId，�
     .build());
 ```
 
-
 ### 2.1 网络类型常量（源码实锤）
 
-```
+```java
 // JobInfo.java:149-157
 public static final int NETWORK_TYPE_NONE = 0;
 public static final int NETWORK_TYPE_ANY = 1;
@@ -87,7 +81,6 @@ public static final int NETWORK_TYPE_CELLULAR = 4;   // 旧名 NETWORK_TYPE_METE
 ```
 
 setRequiredNetworkType 与 setMinimumLatency 的坑 周期任务（`setPeriodic()`）与 `setMinimumLatency/setOverrideDeadline` **互斥**，Builder 里同时设会抛 `IllegalArgumentException`。另外 `setOverrideDeadline` 一旦到期，系统会**无视未满足的约束直接跑**——"必须 WiFi 才能上传"这类硬约束不要依赖 deadline 兜底，否则可能走流量。
-
 
 ### 2.2 版本能力演进（决定你能用哪些 API）
 
@@ -101,8 +94,7 @@ setRequiredNetworkType 与 setMinimumLatency 的坑 周期任务（`setPeriodic(
 | API 31  | **Expedited jobs 正式 API**（`setExpedited(true)`）                                       |
 | API 33+ | user-initiated jobs（需 `RUN_USER_INITIATED_JOBS` 权限，最长可到小时级）、stop reason 细化            |
 
-
-## 03JobSchedulerService 架构与 controllers
+## 03 JobSchedulerService 架构与 controllers
 
 apex/jobscheduler/service/java/com/android/server/job/JobSchedulerService.java（6390 行）
 
@@ -110,7 +102,7 @@ JSS 是标准的 system_server 服务：启动时构造全部 controller，接�
 
 ### 3.1 StateChangedListener：controller → 核心
 
-```
+```java
 // StateChangedListener.java（接口全文要点）
 public interface StateChangedListener {
     void onControllerStateChanged(ArraySet<JobStatus> changedJobs);  // 约束状态变化，请重判
@@ -126,7 +118,7 @@ public interface StateChangedListener {
 
 apex/jobscheduler/service/java/com/android/server/job/controllers/StateController.java
 
-```
+```java
 public abstract class StateController {
     // 每个 JobStatus 开始被跟踪时调用：controller 初始化自己的判定
     public abstract void maybeStartTrackingJobLocked(JobStatus jobStatus, JobStatus lastJob);
@@ -143,7 +135,6 @@ public abstract class StateController {
 
 | Controller                  | 裁决的约束                           | 数据来源                                   |
 |-----------------------------|---------------------------------|----------------------------------------|
-
 | `TimeController`            | minimumLatency 到点 / deadline 到点 | AlarmManager                           |
 | `ConnectivityController`    | requiredNetworkType 是否满足        | ConnectivityManager                    |
 | `BatteryController`         | charging / batteryNotLow        | BatteryManager 广播                      |
@@ -151,7 +142,6 @@ public abstract class StateController {
 | `IdleController`            | setRequiresDeviceIdle（设备空闲）     | DeviceIdleController + IdlenessTracker |
 | `BackgroundJobsController`  | 后台限制（bucket、前台判断）               | ActivityManager / UsageStats           |
 | `DeviceIdleJobsController`  | Doze 下白名单外的 job 不满足约束           | DeviceIdleController                   |
-
 | `QuotaController`           | WITHIN_QUOTA：bucket 时间/次数配额     | UsageStats（standby bucket）             |
 | `ContentObserverController` | contentUri 变更触发                 | ContentObserver                        |
 | `PrefetchController`        | setPrefetch（预计内容将流行）            | UsageStats                             |
@@ -160,22 +150,19 @@ public abstract class StateController {
 
 还有一个正交维度：JobRestriction `job/restrictions/` 包下另有 `JobRestriction`（如 `ThermalStatusRestriction` 热限制），它不走 controller 通道，而是通过 `onRestrictionStateChanged()` 通知核心，可以**中途叫停正在跑的 job**。
 
-
-## 04JobStatus 与约束模型
+## 04 JobStatus 与约束模型
 
 apex/jobscheduler/service/java/com/android/server/job/controllers/JobStatus.java（3340 行）
 
 JobStatus 是 JobInfo 在服务端的"活体"：持有约束的实时满足位图 + 调度时间窗 + 持久化/统计字段。约束用 `int` 位掩码表达，**每 bit 一个约束**：
 
 | 约束常量（JobStatus.java:113-128）           | 位                                               | 说明                             |
-
 |----------------------------------------|-------------------------------------------------|--------------------------------|
 | `CONSTRAINT_CHARGING`                  | 1<<0（复用 JobInfo.CONSTRAINT_FLAG_CHARGING） | 充电中                            |
 | `CONSTRAINT_BATTERY_NOT_LOW`           | 复用 JobInfo flag                                 | 电量不低                           |
 | `CONSTRAINT_IDLE`                      | 1<<2（CONSTRAINT_FLAG_DEVICE_IDLE）         | 设备空闲                           |
 | `CONSTRAINT_STORAGE_NOT_LOW`           | 复用 JobInfo flag                                 | 存储不低                           |
 | `CONSTRAINT_CONNECTIVITY`              | 1<<28                                     | 网络类型满足                         |
-
 | `CONSTRAINT_CONTENT_TRIGGER`           | 1<<26                                     | 内容 URI 触发                      |
 | `CONSTRAINT_TIMING_DELAY`              | 1<<31                                     | 最小延迟已过                         |
 | `CONSTRAINT_DEADLINE`                  | 1<<30                                     | deadline 已到（可无视其他约束强跑）         |
@@ -184,10 +171,9 @@ JobStatus 是 JobInfo 在服务端的"活体"：持有约束的实时满足位�
 | `CONSTRAINT_BACKGROUND_NOT_RESTRICTED` | 1<<22（隐式）                                 | App 未被用户限制后台                   |
 | `CONSTRAINT_FLEXIBLE`                  | 1<<21（隐式）                                 | FlexibilityController 放宽判定     |
 
-
 ### 4.1 时间窗：earliestRunTime / latestRunTime
 
-```
+```java
 // JobStatus.java:296-301
 private final long earliestRunTimeElapsedMillis;   // minimumLatency 换算的最早可跑点
 private final long latestRunTimeElapsedMillis;     // overrideDeadline 换算的最晚必跑点
@@ -198,13 +184,11 @@ earliestRunTimeElapsedMillis = latestRunTimeElapsedMillis - flex;  // flex 是�
 
 读法 一个 job 可以执行的条件 = **所有 controller 都把自己负责的 bit 置为 satisfied**，且处于 `WITHIN_QUOTA`、非 Doze 限制。任何一个 controller 反悔（比如断网），已排队任务会被打回 pending。`deadline` 是唯一"反悔条款"：到点后其他约束全部让路。
 
-
 ### 4.2 身份与来源字段
 
 JobStatus 在系统内由三元组唯一标识：`(uid, namespace, jobId)`——同 App 内 jobId 唯一，重复 schedule 会**替换**旧任务并取消正在跑的实例（JSS `scheduleJobLocked` 里走到 `cancelJobImplLocked(oldJob, newJob, …)`，:2775）。此外它还携带一批"溯源"字段，调试时非常有用：
 
 | 字段                                        | 含义                                                                    |
-
 |-------------------------------------------|-----------------------------------------------------------------------|
 | `getSourceUid() / getSourcePackageName()` | 真正登记任务的 uid/包名（可能与目标 service 不同，代理场景）                                 |
 | `getStandbyBucket()`                      | 当前所属 standby bucket，QuotaController 与 BackgroundJobsController 的输入    |
@@ -212,8 +196,7 @@ JobStatus 在系统内由三元组唯一标识：`(uid, namespace, jobId)`——
 | `changedUris / changedAuthorities`        | content trigger 已触发的内容记录，传给 JobParameters                             |
 | `getWhenStandbyDeferred()`                | 因 standby 节流被推迟的时刻，executeRunnableJob 里据此上报 JOB_DEFERRED_EXECUTION 埋点 |
 
-
-## 05调度执行全链路时序
+## 05 调度执行全链路时序
 
 从 `schedule()` 到 `onStartJob()` 的完整链路如下（行号来自实际拉取的 main 分支源码）：
 
@@ -228,7 +211,6 @@ App 进程JobSchedulerServiceJobServiceContextApp JobService1. schedule(JobInfo)
 
 图 2 · schedule → 仲裁 → bind → onStartJob → jobFinished 全链路时序
 
-
 ### 5.1 超时体系（main 分支实况）
 
 老的固定 `JOB_TIMEOUT = 10min` 已被分层体系取代：
@@ -238,12 +220,10 @@ App 进程JobSchedulerServiceJobServiceContextApp JobService1. schedule(JobInfo)
 | bind 目标进程                 | `OP_BIND_TIMEOUT_MILLIS`（:106）          | 18s × HW_TIMEOUT_MULTIPLIER      | 放回队列重新调度，不杀 job                                                      |
 | onStartJob / onStopJob 响应 | `OP_TIMEOUT_MILLIS`（:108）               | 8s                               | 新系统上直接给目标 App 触发 **ANR**（`ANR_PRE_UDC_APIS_ON_SLOW_RESPONSES` 变更启用后） |
 | 最低执行保障                    | `RUNTIME_MIN_GUARANTEE_MS`（:791）        | 10 分钟                            | 此后可被系统随时叫停（约束破坏、配额、抢占）                                               |
-
 | 普通 job 执行上限               | `RUNTIME_FREE_QUOTA_MAX_LIMIT_MS`（:789） | 30 分钟                            | 强停，reason = TIMEOUT；屡次超时的 App 只给 10 分钟                               |
 | user-initiated job 上限     | `RUNTIME_UI_LIMIT_MS`（:795-797）         | max(6h, 10min) ~ max(12h, 30min) | 持有 RUN_USER_INITIATED_JOBS 权限才有长时限                                   |
 
 getMaxJobExecutionTimeMs 的判定逻辑（JobSchedulerService.java:4229） `normalUpperLimit = isExpedited ? RUNTIME_MIN_GUARANTEE_MS(10min) : RUNTIME_FREE_QUOTA_MAX_LIMIT_MS(30min)`；若该 App 近期有超时前科（quota tracker 记账），直接降到 10 分钟；最终再取 `QuotaController.getMaxJobExecutionTimeMsLocked()`（受 bucket 4 小时总量上限约束）的最小值。源码注释原话："There's little reason to let them run longer than the normal 10 minutes."
-
 
 ### 5.2 停止原因：JobParameters 里的 STOP_REASON
 
@@ -251,7 +231,7 @@ apex/jobscheduler/framework/java/android/app/job/JobParameters.java
 
 job 被系统中途叫停时，`onStopJob()` 之外还通过 `JobParameters.getStopReason()` 给出语义化原因（内部码经 `INTERNAL_STOP_REASON_*` 映射），排查"谁杀了我的 job"直接对表：
 
-```
+```java
 // JobParameters.java:56-108（节选）
 INTERNAL_STOP_REASON_CANCELED                  // 应用自己 cancel 了
 INTERNAL_STOP_REASON_CONSTRAINTS_NOT_SATISFIED  // 约束中途被破坏（断网/拔电…）
@@ -265,14 +245,13 @@ INTERNAL_STOP_REASON_SUCCESSFUL_FINISH          // 正常完成
 
 回调线程模型：JobService 内部是 `JobServiceEngine` 在 HandlerThread 上收到系统消息后分发给 `onStartJob/onStopJob`，因此这两个方法跑在**非主线程**——可以同步干慢活，但返回前必须决定 true/false 语义。
 
-
-## 06持久化与重启恢复
+## 06 持久化与重启恢复
 
 apex/jobscheduler/service/java/com/android/server/job/JobStore.java（2004 行）
 
 标记了 `setPersisted(true)` 的 job 会被写盘。注意目录名是**单数 `job`** 、主文件才是 `jobs.xml`（很多笔记写错）：
 
-```
+```java
 // JobStore.java:193-198
 File systemDir = new File(dataDir, "system");
 mJobFileDirectory = new File(systemDir, "job");          // → /data/system/job/
@@ -286,17 +265,15 @@ mJobsFile = createJobFile(new File(mJobFileDirectory, "jobs.xml"));  // 主清�
 
 运行中的任务不持久化"进度" 持久化的只是**任务定义**（JobInfo + 时间窗）。正在执行到一半的 job 重启后从头再跑——所以 job 内部工作要自己幂等（配合 JobParameters 的 transient extras 或落盘进度）。
 
-
-## 07Doze 深浅两种状态机
+## 07 Doze 深浅两种状态机
 
 apex/jobscheduler/service/java/com/android/server/DeviceIdleController.java（5485 行）
 
 DeviceIdleController（即 Doze）有**两套独立状态机**：浅度（light，基于屏幕关闭+静止的轻节流）和深度（deep，完整断网断任务的睡眠）。源码开头甚至内置了一张 ASCII 状态图（:201-246），状态推进统一由 `stepIdleStateLocked()` / `stepLightIdleStateLocked()` 驱动，触发源是 AlarmManager 的步进闹钟、位置/传感器 stationary 信号等。
 
-
 ### 7.1 深度 Doze 状态（:416-437）
 
-```
+```java
 static final int STATE_INACTIVE = 1;            // 刚灭屏，还在等
 static final int STATE_IDLE_PENDING = 2;       // 准备进入，倒计时
 static final int STATE_SENSING = 3;            // 用传感器确认设备真的静止
@@ -311,12 +288,11 @@ static final int STATE_QUICK_DOZE_DELAY = 7;   // Quick Doze：跳过 sensing/lo
 
 图 3 · Doze 深度/浅度两套状态机；stepIdleStateLocked() 与 stepLightIdleStateLocked() 是唯一的推进器
 
-
 ### 7.2 Doze 如何卡住 Job
 
 DeviceIdleJobsController 监听 Doze 状态，进入 deep doze 时把所有非豁免 job 的 `CONSTRAINT_DEVICE_NOT_DOZING` 置为不满足：
 
-```
+```java
 // DeviceIdleJobsController.java:217-219
 final boolean whitelisted = isWhitelistedLocked(task);
 final boolean enableTask = !mDeviceIdleMode || whitelisted || allowInIdle;
@@ -325,12 +301,10 @@ return task.setDeviceNotDozingConstraintSatisfied(nowElapsed, enableTask, whitel
 
 而 **Alarm 在 deep doze 下的延迟**发生在 AlarmManager 侧：Doze 进入 IDLE 时通过 `AlarmManager.setIdleUntil`/批量 deferral 把非白名单的 `setAndAllowWhileIdle` 之外的闹钟推迟到下一个 maintenance window——这就是"闹钟不准时"的经典根因。job 侧则表现为维护窗口内 Quota/约束放行后集中执行一批。
 
-
 ### 7.3 浅度 Doze 与深度 Doze 的作用面对比
 
 | 能力           | 浅度（light）                                     | 深度（deep）                                       |
 |--------------|-----------------------------------------------|------------------------------------------------|
-
 | 网络访问         | 不限制                                           | 挂起（维护窗口放行）                                     |
 | Wakelock     | 不处理                                           | 延迟到维护窗口（`POWER_SAVE_*` 系列）                     |
 | Alarm        | `setAlarmClock/setExactAndAllowWhileIdle` 仍即时 | 普通 Alarm 批量推迟；`setAndAllowWhileIdle` 每小时一次豁免额度 |
@@ -340,17 +314,14 @@ return task.setDeviceNotDozingConstraintSatisfied(nowElapsed, enableTask, whitel
 
 维护窗口的节奏由 `stepIdleStateLocked()` 的逐次翻倍策略控制：第一次 IDLE 停留约 30 分钟，之后每轮维护结束翻倍，最长到数小时级；`mMaintenanceStartTime`（:531）记录进入维护的时刻，配合 `exitMaintenanceEarlyIfNeededLocked()` 在亮屏、来电等事件时提前打断维护、回到 IDLE。
 
-
-## 08App Standby Bucket 与 job 限额
+## 08 App Standby Bucket 与 job 限额
 
 系统按 App 使用热度分桶（`UsageStatsManager.STANDBY_BUCKET_*`），QuotaController 用"每桶一个时间窗 + 窗口内配额"模型做硬节流（QuotaController.java:3160-3208 的默认值）：
 
 | Bucket             | 滚动窗口  | 窗口内 job 数上限 | 单次最长执行                                                                                                         | 体感 |
-
 |--------------------|-------|-------------|----------------------------------------------------------------------------------------------------------------|----|
 | `EXEMPTED`（系统豁免）   | 20 分钟 | 75          | 各桶累计 `DEFAULT_MAX_EXECUTION_TIME_MS = 4 小时`，且每窗口内允许执行 10 分钟配额（`DEFAULT_ALLOWED_TIME_PER_PERIOD_*_MS` 均为 10min） |    |
 | `ACTIVE`（正在使用）     | 30 分钟 | 75          | 各桶累计 `DEFAULT_MAX_EXECUTION_TIME_MS = 4 小时`，且每窗口内允许执行 10 分钟配额（`DEFAULT_ALLOWED_TIME_PER_PERIOD_*_MS` 均为 10min） |    |
-
 | `WORKING_SET`（常用）  | 4 小时  | 120         | 各桶累计 `DEFAULT_MAX_EXECUTION_TIME_MS = 4 小时`，且每窗口内允许执行 10 分钟配额（`DEFAULT_ALLOWED_TIME_PER_PERIOD_*_MS` 均为 10min） |    |
 | `FREQUENT`（频繁）     | 12 小时 | 200         | 各桶累计 `DEFAULT_MAX_EXECUTION_TIME_MS = 4 小时`，且每窗口内允许执行 10 分钟配额（`DEFAULT_ALLOWED_TIME_PER_PERIOD_*_MS` 均为 10min） |    |
 | `RARE`（很少用）        | 24 小时 | 48          | 各桶累计 `DEFAULT_MAX_EXECUTION_TIME_MS = 4 小时`，且每窗口内允许执行 10 分钟配额（`DEFAULT_ALLOWED_TIME_PER_PERIOD_*_MS` 均为 10min） |    |
@@ -363,12 +334,11 @@ return task.setDeviceNotDozingConstraintSatisfied(nowElapsed, enableTask, whitel
 
 debug 手法 `adb shell am set-standby-bucket <pkg> rare` 强制降桶后观察 job 是否被推迟，是验证配额问题最快的路径；反向用 `active` 解除限制。
 
-
-## 09Expedited jobs（快速任务，API 31+）
+## 09 Expedited jobs（快速任务，API 31+）
 
 apex/jobscheduler/framework/java/android/app/job/JobInfo.java（FLAG_EXPEDITED）
 
-```
+```java
 // JobInfo.java:429
 public static final int FLAG_EXPEDITED = 1 << 4;
 // JobInfo.java:2046 Builder.setExpedited(boolean)
@@ -380,7 +350,6 @@ else { mFlags &= (~FLAG_EXPEDITED); }
 - **豁免**：运行期间可无视多数约束（含 Doze 与 bucket 节流），`JobStatus.shouldTreatAsExpeditedJob()` 决定 JobParameters 里是否标记。
 - **配额**：不是无限快。Expedited job 的执行上限就是 `RUNTIME_MIN_GUARANTEE_MS = 10 分钟`（JSS:4246-4249 的 `normalUpperLimitMs`），并有独立的 EJ 窗口配额（QuotaController `DEFAULT_EJ_WINDOW_SIZE_MS`）；超配额会被降级为普通 job 或直接拒绝。
 - **代价**：如果 App 超额使用，系统会回以降权——这正是"不能拿 expedited 当前台服务用"的原因。
-
 
 ### 9.1 Expedited vs 普通 job vs 前台服务
 
@@ -394,8 +363,7 @@ else { mFlags &= (~FLAG_EXPEDITED); }
 
 QuotaController 侧为 expedited 设了独立的窗口统计（`DEFAULT_EJ_WINDOW_SIZE_MS`，:502），App 的 EJ 额度与最近使用频率挂钩——前台活跃时额度高，后台闲置时额度收紧。这就是"expedited 也可能不快"的根源：额度耗尽时 `shouldTreatAsExpeditedJob()` 返回 false，任务退化为普通节奏。
 
-
-## 10面试问答（高频）
+## 10 面试问答（高频）
 
 Q1：onStartJob() 返回 false 会怎样？
 
@@ -404,7 +372,6 @@ JobServiceContext 的 `handleStartedLocked(false)` 走 `handleFinishedLocked(fal
 Q2：job 超时是 10 分钟吗？超时后发生什么？
 
 老版本是固定 10 分钟；main 分支已分层：bind 阶段 18s（超时重排队）、onStartJob/onStopJob 响应 8s（新系统直接 ANR）、执行阶段"最低保障 10 分钟 + 上限 30 分钟"（守配额的 App 才有 30 分钟，屡次超时降到 10 分钟）。执行超时以 `INTERNAL_STOP_REASON_TIMEOUT` 强停，job 视 backoff 策略可能重排。Expedited job 的上限就是 10 分钟。
-
 
 Q3：Doze 模式下 AlarmManager 的闹钟会怎样？Job 呢？
 
@@ -418,11 +385,9 @@ Q5：重启后 job 还在吗？怎么恢复的？
 
 只有 `setPersisted(true)` 且持有 `RECEIVE_BOOT_COMPLETED` 的任务会经 `JobStore` 持久化到 `/data/system/job/jobs.xml`（大户拆 jobs_<uid>.xml），重启时 `readJobMapFromDisk()` 阻塞读回、重建 JobStatus 并重新注册到各 controller。执行进度不持久化，需要 App 自己幂等。
 
-
 Q6：WorkManager 和 JobScheduler 是什么关系？为什么还要用 WorkManager？
 
 API 23+ 上 WorkManager 底层就是 JobScheduler（Jetpack 的 SystemJobScheduler 直接调系统服务）。用 WorkManager 的理由：统一到 API 14 的兼容层、链式任务、观察 LiveData/Flow 进度、in-process 兜底（不需要进程存活也能快速执行）。读 dumpsys 时你会看到 WorkManager 的 job 就混在 jobscheduler 里。
-
 
 Q7：为什么我的 job 排着不跑？给个排查清单。
 
@@ -432,7 +397,6 @@ Q8：多个 job 同时就绪，系统怎么决定谁先跑？
 
 `JobConcurrencyManager.assignJobsToContextsLocked()` 按优先级排序（top app > expedited > 前台进程 > 常规），再结合 uid 公平性（防止一个 App 吃满全部并发槽位）、进程是否已启动（优先复用活进程省启动开销）逐槽位分配。JobInfo 还可设 `setPriority()` 与 `BIAS_SYNC_EXPEDITED = 10` 这类 bias。
 
-
 Q9：周期任务的 flex 是什么？为什么 job 不是精确整点跑？
 
 `setPeriodic(intervalMs, flexMs)` 的语义是"每个 interval 内必须跑一次，系统可在 [deadline-flex, deadline] 的浮动窗口内择机"。JobStatus 换算时 `latestRunTime = now + period`、`earliestRunTime = latestRunTime - flex`（JobStatus.java:852），系统再把这个窗口与其他约束（网络、充电、bucket 窗口、Doze 维护窗口）对齐批量执行——精确到秒的定时需求应该用 AlarmManager（setExactAndAllowWhileIdle）而不是 JobScheduler。
@@ -441,38 +405,41 @@ Q10：同一个 jobId 重复 schedule 会怎样？
 
 JobStatus 以 (uid, namespace, jobId) 唯一，重复提交会走到 `cancelJobImplLocked(oldJob, newJob, STOP_REASON_SYSTEM_PROCESSING)`（JSS:2775）：旧任务被取消（若正在跑则触发 onStopJob，stop reason 为系统处理）、新 JobStatus 顶替入队。注意 newJob 会重置时间窗——想"改参数又不想打断"的场景应先查询（getPendingJob/getPendingJobReasons）再决定。
 
-
-## 11调试与延伸
+## 11 调试与延伸
 
 | 命令                                                             | 用途                                                                            |
 |----------------------------------------------------------------|-------------------------------------------------------------------------------|
 | `adb shell dumpsys jobscheduler`                               | 全部 job 的约束位图、bucket、pending/running 状态、各 controller 判定明细（最常用，加 `-j <pkg>` 过滤） |
 | `adb shell cmd jobscheduler run -f <pkg> <jobId>`              | 无视约束手动触发一个 job（-f 强制）                                                         |
 | `adb shell cmd jobscheduler get-job-info <pkg> <jobId>`        | 查看注册的 JobInfo 原始参数                                                            |
-
 | `adb shell dumpsys deviceidle`                                 | Doze 状态机：当前 deep/light 状态、白名单、step 历史（`sysrq step-dex` 类子命令可手动推进）             |
 | `adb shell dumpsys deviceidle whitespace`                      | 查看 deep doze 用户白名单（temp whitelist 用 `whitetemp`）                              |
-| `adb shell am set-standby-bucket <pkg> active|rare|restricted` | 手动改 bucket，验证配额节流                                                             |
+| `adb shell am set-standby-bucket <pkg> active\|rare\|restricted` | 手动改 bucket，验证配额节流                                                             |
 | `adb shell dumpsys usagestats <pkg>`                           | 查看 bucket 历史与计算依据                                                             |
-
 
 ### 11.1 一个完整的排查工作流示例
 
-```
+```bash
+
 # 1. 任务注册了吗？约束位图什么样？
+
 adb shell dumpsys jobscheduler -j com.example.app
 
 # 2. 看到 Required constraints 里有 UNMETERED 未满足：
+
 #    确认设备是否连了 WiFi，ConnectivityController 的判定在 dump 下半段
 
 # 3. 约束其实满足但 quota 不满足（QUOTA 出现在 unsatisfied 列表）：
+
 adb shell am get-standby-bucket com.example.app    # 查当前桶
 adb shell am set-standby-bucket com.example.app active  # 临时升桶验证
 
 # 4. 仍然不跑？手动强制触发，排除系统状态问题
+
 adb shell cmd jobscheduler run -f com.example.app 1001
 
 # 5. 怀疑 Doze：看当前状态与 step 历史
+
 adb shell dumpsys deviceidle | head -50
 ```
 
@@ -483,10 +450,9 @@ adb shell dumpsys deviceidle | head -50
 - `apex/jobscheduler/service/java/com/android/server/job/controllers/idle/`：IdlenessTracker 家族（屏幕/移动/车载三种空闲判定源）。
 - DeviceIdleController 源码头部的 ASCII 状态图（:201-300）——官方手绘，比任何二手资料都准。
 
+## 12 一页速查
 
-## 12一页速查
-
-```
+```text
 ┌────────────────── 后台任务速查（AOSP main，2026-11）──────────────────┐
 │ 架构: App --Binder--> JobSchedulerService --> mPendingJobQueue
 │       12 controllers(StateController) --onControllerStateChanged-->
@@ -516,7 +482,6 @@ xml)
 │         dumpsys deviceidle | am set-standby-bucket
 └──────────────────────────────────────────────────────────────────┘
 ```
-
 
 全文记忆锚点 一句话串起全部知识点：**JobScheduler 是"声明式约束 + 系统择机"的调度器，JobStatus 是约束位图，controllers 是各自的裁判，Doze 决定裁判什么时候闭嘴，standby bucket 决定你一天有多少配额，expedited 是带代价的插队卡。**
 

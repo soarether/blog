@@ -9,6 +9,7 @@ tags: [Knowledge, Linux]
 permalink: /kb/linux/linux-io-stack-zerocopy-iouring/
 ---
 {% raw %}
+
 # Linux I/O 栈与零拷贝：从 read 到 io_uring
 
 上一篇的 read() 全路径只是起点。本篇回答两个贯穿高性能服务器设计的问题：**数据为什么被拷贝了四次？等待 I/O 的一万种姿势里哪种最高效？**从传统 read/write 一路演进到 epoll，再到终结系统调用开销的 io_uring。
@@ -31,8 +32,7 @@ permalink: /kb/linux/linux-io-stack-zerocopy-iouring/
 11. [选型决策与陷阱](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#s11)
 12. [全图总结](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#s12)
 
-
-## 01I/O 的两个原罪：拷贝与等待 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
+## 01 I/O 的两个原罪：拷贝与等待 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 所有 I/O 优化史，就是一部与两件事斗争的历史：
 
@@ -46,8 +46,7 @@ permalink: /kb/linux/linux-io-stack-zerocopy-iouring/
 
 **📌 一个量级感受**内存随机访问 ~100ns，SSD ~100μs（千倍），HDD 寻道 ~10ms（十万倍），跨机房网络 ~50ms（五十万倍）。所以：能少一次拷贝就少一次，能不阻塞就不阻塞。
 
-
-## 02传统 read+write：四次拷贝的账单 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
+## 02 传统 read+write：四次拷贝的账单 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 最朴素的"把文件发给网络"写法：`read(file, buf); write(sock, buf)`。它背后的完整数据路径：
 
@@ -57,8 +56,7 @@ permalink: /kb/linux/linux-io-stack-zerocopy-iouring/
 
 关键洞察：**应用缓冲区 buf 在整条链路中没有产生任何价值**——数据原封不动地过了一次手。零拷贝的全部目标就是把这个"中间商"踢出局。
 
-
-## 03缓冲 I/O vs Direct I/O [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
+## 03 缓冲 I/O vs Direct I/O [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 打开文件时 `open(path, flags)` 的一个标志位，决定数据走不走 Page Cache（文件系统篇已埋下伏笔）：
 
@@ -72,14 +70,13 @@ permalink: /kb/linux/linux-io-stack-zerocopy-iouring/
 
 **⚠️ O_DIRECT 与 Page Cache 互斥**直 I/O 写入的数据**不会进入 Page Cache**，之后若用普通 read 读同一文件，可能读到缓存里的旧数据（不同访问方式混合使用时的一致性陷阱）。选定一种访问模式就全文件生命周期贯彻。
 
-
-## 04零拷贝三剑客：mmap / sendfile / splice [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
+## 04 零拷贝三剑客：mmap / sendfile / splice [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 ### ① mmap + write：让"拷贝"变成可见内存
 
 把文件映射进地址空间（内存管理篇讲过），应用直接读映射区，省掉 read 的"Page Cache → 用户 buf"那次 CPU 拷贝：
 
-```
+```c
 char *addr = mmap(NULL, file_size, PROT_READ, MAP_SHARED, fd, 0);
 write(sockfd, addr, file_size);   /* 仍有一次 CPU 拷贝到 socket 缓冲 */
 ```
@@ -94,10 +91,9 @@ write(sockfd, addr, file_size);   /* 仍有一次 CPU 拷贝到 socket 缓冲 */
 
 对比传统方式：**4 次拷贝 → 2 次（全 DMA），2 次系统调用 → 1 次**。这就是 nginx `sendfile on;`、Kafka 高吞吐的秘密。限制：数据只能"从 A 搬到 B"不能加工；两端的 fd 有类型约束（file→socket）。
 
-
 ### ③ splice：管道版的通用零拷贝
 
-```
+```c
 /* 通过管道在任意两个 fd 间零拷贝搬运（fd 类型更自由）*/
 pipe(pipefd);
 splice(file_fd, NULL, pipefd[1], NULL, len, SPLICE_F_MOVE);
@@ -108,8 +104,7 @@ splice(pipefd[0], NULL, sock_fd, NULL, len, SPLICE_F_MOVE);
 
 **💡 命名避坑**三种方式中文都叫"零拷贝"，严格说 mmap/sendfile（无 DMA gather）仍各有一次 DMA 拷贝——它们的准确卖点是**CPU 零拷贝**（CPU 不参与数据搬运）。真正连 DMA 都只发生一次的见下一章。
 
-
-## 05真正的零拷贝：DMA gather [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
+## 05 真正的零拷贝：DMA gather [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 网卡支持 **scatter-gather DMA** 时，sendfile 达到理论极致：Page Cache 页只需把**页描述符**（内存地址+长度）挂到 socket 缓冲，网卡直接按描述符列表从内存抓数据打包。
 
@@ -122,8 +117,7 @@ splice(pipefd[0], NULL, sock_fd, NULL, len, SPLICE_F_MOVE);
 
 **📌 Java 视角**`FileChannel.transferTo()` 底层就是 sendfile；Kafka 消费者拉取消息、RocketMQ 的 TransientStorePool 都在吃这份红利。Netty 的 CompositeByteBuf/Zero-Copy Capable Buffer 则是用户态层面的"逻辑组合代替物理拷贝"。
 
-
-## 06五种 I/O 模型 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
+## 06 五种 I/O 模型 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 拷贝解决"数据搬得快"，I/O 模型解决"等得聪明"。POSIX 把它们分为五类：
 
@@ -137,17 +131,15 @@ splice(pipefd[0], NULL, sock_fd, NULL, len, SPLICE_F_MOVE);
 
 **📌 关键分界线**前四种在"数据从内核拷到用户缓冲"这一步都要自己参与（同步 I/O）；只有真正的异步 I/O（io_uring）连拷贝都由内核完成——这就是 Node.js/Go 运行时、以及新一代存储引擎全部转向 io_uring 的原因。
 
-
-## 07epoll 深入：为什么吊打 select [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
+## 07 epoll 深入：为什么吊打 select [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 select / poll：每轮全量重申每次调用把全部 fd 集合拷进内核内核线性扫描所有 fd → O(n)select 还有 1024 上限epoll：注册一次，回调就绪epoll_ctl 注册一次，内核红黑树常驻fd 就绪 → 回调挂入就绪链表 → O(1)epoll_wait 只返回就绪的少数 fd万级连接只有 100 个活跃的典型场景：select：每轮拷贝+扫描 10000 个 fd（浪费 99%）epoll：拷贝+处理 100 个就绪 fd —— 这就是 C10K 问题的答案
 
 图 7-1：select/poll 的 O(n) 全量扫描 vs epoll 的 O(1) 就绪回调
 
-
 ### 三个系统调用 + 一个关键选项
 
-```
+```c
 int ep = epoll_create1(0);
 struct epoll_event ev = { .events = EPOLLIN, .data.fd = listen_fd };
 epoll_ctl(ep, EPOLL_CTL_ADD, listen_fd, &ev);   /* 注册一次 */
@@ -162,8 +154,7 @@ ev.events = EPOLLIN | EPOLLET;
 
 **⚠️ 惊群问题**多个进程/线程等同一个 listen fd，新连接到达会唤醒多个却只有一个 accept 成功（其余白白醒来）。解法：`EPOLLEXCLUSIVE` 标志、SO_REUSEPORT 多监听队列，或 nginx 的 accept_mutex 模式。
 
-
-## 08io_uring：异步 I/O 的终局 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
+## 08 io_uring：异步 I/O 的终局 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 epoll 解决了"等"，但每次操作仍要陷入系统调用（上下文切换 ~1μs，百万 QPS 下可观的 CPU 税）。
 Linux 5.1 引入的 **io_uring** 用一对**共享内存环形队列**把系统调用也基本消灭：
@@ -172,8 +163,7 @@ Linux 5.1 引入的 **io_uring** 用一对**共享内存环形队列**把系统�
 
 图 8-1：io_uring 的 SQ/CQ 共享环——提交与完成通过内存队列解耦
 
-
-```
+```c
 /* io_uring 最小骨架（liburing）*/
 struct io_uring ring;
 io_uring_queue_init(256, &ring, 0);
@@ -192,8 +182,7 @@ io_uring_cqe_seen(&ring, cqe);
 
 **📌 为什么说它是"终局"**①支持的不只网络/文件——fsync、recv、send、open、stat 皆可异步；②批量+共享内存把每请求成本压到百纳秒级；③NAPI 集成、multishot 接收等持续进化。Redis 8、新存储引擎、高速代理纷纷切换。
 
-## 09io_uring 进阶：SQPOLL 与零拷贝 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
-
+## 09 io_uring 进阶：SQPOLL 与零拷贝 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 #### SQPOLL 内核轮询线程
 
@@ -211,15 +200,13 @@ io_uring_cqe_seen(&ring, cqe);
 
 把 read→处理→write 组成内核内流水线，中间不用回到用户态。类 SQL 存储引擎的读路径可用它压缩延迟。
 
-
 ### 落地建议
 
 - **先用对再用好**：绝大多数服务把 epoll 模型写对（ET+非阻塞+惊群处理）已够用；io_uring 的收益要在极高 QPS 或高吞吐存储路径才显著；
 - **安全注意**：io_uring 攻击面大，部分发行版默认限制 root 使用；容器里可能被 seccomp 拦截；
 - **可移植性**：macOS/Windows 无对应物，跨平台产品需抽象层（libuv 正在集成 io_uring 后端）。
 
-## 10实战工具箱 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
-
+## 10 实战工具箱 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 | 工具                                      | 用途                                   |
 |-----------------------------------------|--------------------------------------|
@@ -227,14 +214,13 @@ io_uring_cqe_seen(&ring, cqe);
 | `iostat -x 1`                           | %util、await、队列深度——磁盘是不是瓶颈先看这         |
 | `pidstat -d 1`                          | 进程级读写吞吐（kB_rd/s、kB_wr/s）             |
 | `ss -s / ss -ti`                        | 连接全景与每连接 TCP 详细信息（RTT、cwnd）          |
-| `ethtool -k eth0 | grep scatter`        | 确认网卡 SG-DMA 能力（sendfile 真零拷贝的前提）     |
+| `ethtool -k eth0 \| grep scatter`        | 确认网卡 SG-DMA 能力（sendfile 真零拷贝的前提）     |
 | `perf trace / bpftrace`                 | 低开销追踪 I/O 路径上的每个环节                   |
 | `fio`                                   | 存储基准测试的事实标准：randread/seqwrite/各种队列深度 |
 
-
 ### nginx 配置中的 I/O 栈影子
 
-```
+```text
 http {
     sendfile        on;          # 静态文件走 sendfile 零拷贝
     tcp_nopush      on;          # 配合 sendfile，攒够 MSS 再发包
@@ -244,8 +230,7 @@ http {
 }
 ```
 
-
-## 11选型决策与陷阱 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
+## 11 选型决策与陷阱 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 ### I/O 技术选型速查
 
@@ -261,7 +246,6 @@ http {
 
 数据需要加工（压缩/加密/转码）就必须进用户态，零拷贝不适用。小文件场景 sendfile 收益也不明显。
 
-
 #### ET 模式忘循环读
 
 EPOLLET 只通知一次，没读干净事件就丢了。铁律：ET 必配非阻塞 fd + while 循环读到 EAGAIN。
@@ -274,12 +258,11 @@ EPOLLET 只通知一次，没读干净事件就丢了。铁律：ET 必配非阻
 
 iostat 的 await 高不一定是盘慢——队列过深（并发打爆）同样推高 await，先看 %util 和队列深度。
 
-## 12全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
+## 12 全图总结 [↑](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/e78861820094978555d0616516931e87-32f6ae25f149440c9b989e49797aa439.html?t=6afd51b3&sign=8e559d5989ffe53dca8c5c31e39f3bdd8265a3a4#top)
 
 起点：read+write = 4 次拷贝 + 2 次系统调用 + 阻塞等待两个原罪：拷贝（CPU 白搬砖）与等待（并发上不去）治"拷贝"治"等待"零拷贝演进mmap+write（4→3 次拷贝）sendfile（CPU 0 拷贝）+SG-DMA → 真·一次 DMA 直达网卡I/O 模型演进阻塞 → 轮询 → select/poll(O(n))→ epoll（O(1) 就绪回调）→ io_uring（连系统调用都省掉）终点：io_uring + SG-DMA —— 数据从盘到网卡全程 CPU 不碰、应用不阻塞、内核不切换
 
 图 12-1：I/O 优化的两条主线与最终汇合
-
 
 ### 一句话记忆
 

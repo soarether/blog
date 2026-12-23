@@ -9,19 +9,19 @@ tags: [Knowledge, Android, Framework]
 permalink: /kb/framework/03-app-process-startup-study-notes/
 ---
 {% raw %}
+
 # App 进程启动全链路源码走读
 
 ProcessList.startProcessLocked() → Process.start() → ZygoteProcess.start() → Zygote forkAndSpecialize → ActivityThread.main() → AMS.attachApplication() → handleBindApplication()　·　基于 AOSP `main` 分支（2026-11 快照），代码有删减、行号以实际源码为准
 
-相对经典（Android 9/10）认识的几个变化（2026-11 main 分支） ① `ZygoteProcess` 已从 `android.internal.os` 移到 **`android.os`** 包（`core/java/android/os/ZygoteProcess.java`），`Process.start()` 直接持有单例 `ZYGOTE_PROCESS`。  
+相对经典（Android 9/10）认识的几个变化（2026-11 main 分支） ① `ZygoteProcess` 已从 `android.internal.os` 移到 **`android.os`** 包（`core/java/android/os/ZygoteProcess.java`），`Process.start()` 直接持有单例 `ZYGOTE_PROCESS`。
 
-② 请求下发不再是 `ProcessList.startProcessLocked()` 一把梭：拆成 **记账（startProcessLocked）→ handleProcessStart → startProcess（真正走 zygote）→ handleProcessStartedLocked（拿 pid 回填）**，超时重试逻辑独立。  
-③ **启动超时拆成两级**：`PROC_START_TIMEOUT`（10s，进程没 attach）与新增的 `BIND_APPLICATION_TIMEOUT`（15s，attach 了但 bindApplication 没完成，且分 soft/hard 两个阶段，hard 直接走 `appNotResponding` 记 *App Start ANR*）。  
-④ zygote 侧常规 App 分支默认走 **`Zygote.forkSimpleApps()`** （连续 fork 多条命令 + USAP 补池），老的 `forkAndSpecialize()` 保留给 invoke-with、子 zygote、非 system uid 请求等场景。  
+② 请求下发不再是 `ProcessList.startProcessLocked()` 一把梭：拆成 **记账（startProcessLocked）→ handleProcessStart → startProcess（真正走 zygote）→ handleProcessStartedLocked（拿 pid 回填）**，超时重试逻辑独立。
+③ **启动超时拆成两级**：`PROC_START_TIMEOUT`（10s，进程没 attach）与新增的 `BIND_APPLICATION_TIMEOUT`（15s，attach 了但 bindApplication 没完成，且分 soft/hard 两个阶段，hard 直接走 `appNotResponding` 记 *App Start ANR*）。
+④ zygote 侧常规 App 分支默认走 **`Zygote.forkSimpleApps()`** （连续 fork 多条命令 + USAP 补池），老的 `forkAndSpecialize()` 保留给 invoke-with、子 zygote、非 system uid 请求等场景。
 ⑤ `attachApplication` 拆出 **`finishAttachApplicationInner()`** ：activity/service/broadcast 的"补投递"挪到 bindApplication 完成之后统一调度。
 
-
-## 00全链路鸟瞰
+## 00 全链路鸟瞰
 
 一句话总览 App 进程不是 `exec` 出来的，而是 system_server 通过本地 socket 向 zygote 发一条文本命令，zygote **fork 自己**并在子进程里"特化"（改 uid/gid、挂 seccomp、关继承 fd），子进程从 `android.app.ActivityThread.main()` 继续跑，再反向 Binder `attachApplication` 回 system_server 完成"户口登记"，最后 AMS 把积压的 activity / service / broadcast 一次性投递给新进程。
 
@@ -29,25 +29,22 @@ AMSsystem_serverZygoteProcesssystem_server 内zygoteZygoteServerApp 子进程for
 
 图 0 · App 进程启动全链路：请求（蓝）→ fork 与特化（绿/橙）→ 反向 Binder 绑定（红）→ 组件调度
 
-
 ### 四个阶段
 
 | 阶段        | 发生位置                | 关键函数                                                                                        | 一句话职责                                                    |
 |-----------|---------------------|---------------------------------------------------------------------------------------------|----------------------------------------------------------|
 | ① 请求      | system_server       | `ProcessList.startProcessLocked` → `Process.start` → `ZygoteProcess.start`                  | 定稿 uid/gids/进程名，组装参数写 zygote socket，阻塞等 pid              |
 | ② fork 特化 | zygote → 子进程        | `ZygoteServer.runSelectLoop` → `processCommand` → `forkAndSpecialize`/`forkSimpleApps`      | fork 自身，子进程改 uid/gid、selinux 上下文、seccomp、关继承 fd          |
-
 | ③ 入口绑定    | 子进程 ↔ system_server | `ActivityThread.main` → `attach(false)` → `AMS.attachApplicationLocked` → `bindApplication` | 建 Looper、反向 Binder 登记户口、创建 LoadedApk/Context/Application |
 | ④ 组件调度    | system_server → 子进程 | `finishAttachApplicationInner` → `scheduleLaunchActivity` 等                                 | 把启动该进程期间积压的 activity/service/broadcast/backup 投递进来       |
 
-
-## 01请求侧：AMS → ZygoteProcess
+## 01 请求侧：AMS → ZygoteProcess
 
 一切从 `startProcessLocked()` 开始。AMS 侧先做"记账"：确定 uid、gids、进程名，并写死本次 fork 的入口类：
 
 services/core/java/com/android/server/am/ProcessList.java · startProcessLocked()
 
-```
+```java
 // ProcessRecord 的信息全部定稿后，决定"新进程里第一个跑哪个类的哪个 main"
 final String entryPoint = "android.app.ActivityThread";
 return startProcessLocked(hostingRecord, entryPoint, app, uid, gids,
@@ -60,7 +57,7 @@ return startProcessLocked(hostingRecord, entryPoint, app, uid, gids,
 
 services/core/java/com/android/server/am/ProcessList.java · startProcess()（片段）
 
-```
+```java
 final Process.ProcessStartResult startResult;
 boolean regularZygote = false;
 if (hostingRecord.usesWebviewZygote()) {
@@ -86,10 +83,9 @@ if (hostingRecord.usesWebviewZygote()) {
 
 三个分支对应三种"孵化器"：普通 App 走主 zygote；WebView 走 webview_zygote；**App Zygote**（`android:useAppZygote`，主要用于 isolated 服务批量孵化）走常驻二级 zygote。尾部附加的 `seq=xxx` 参数是 startSeq，新进程会在 `ActivityThread.main()` 里原样读出来，attach 时带回去对账。
 
-
 core/java/android/os/Process.java · start()
 
-```
+```java
 public static ProcessStartResult start(@NonNull final String processClass,
                                        @Nullable final String niceName,
                                        int uid, int gid, @Nullable int[] gids,
@@ -114,7 +110,7 @@ public static ProcessStartResult start(@NonNull final String processClass,
 
 core/java/android/os/ZygoteProcess.java · start()（片段）
 
-```
+```java
 public final Process.ProcessStartResult start(@NonNull final String processClass, ...) {
     // 低频地（最小间隔重读）同步 USAP 池开关给 zygote
     if (fetchUsapPoolEnabledPropWithMinInterval()) {
@@ -139,7 +135,7 @@ public final Process.ProcessStartResult start(@NonNull final String processClass
 
 core/java/android/os/ZygoteProcess.java · zygoteSendArgsAndGetResult()（片段）
 
-```
+```java
 private Process.ProcessStartResult zygoteSendArgsAndGetResult(
         ZygoteState zygoteState, int zygotePolicyFlags, @NonNull ArrayList<String> args) {
     // 先校验参数合法性（不允许换行/回车/\\0，避免注入破坏文本协议）
@@ -167,7 +163,7 @@ private Process.ProcessStartResult zygoteSendArgsAndGetResult(
 
 core/java/android/os/ZygoteProcess.java · attemptZygoteSendArgsAndGetResult()（片段）
 
-```
+```java
 zygoteWriter.write(msgStr);
 zygoteWriter.flush();
 Process.ProcessStartResult result = new Process.ProcessStartResult();
@@ -177,11 +173,10 @@ if (result.pid < 0) { throw new ZygoteStartFailedEx("fork() failed"); }
 
 ```
 
-为什么是 fork + specialize，而不是 fork + exec（或直接 exec）？ ① **启动速度**：zygote 在开机时已经 preload 了 framework 绝大部分类、资源和 ART 运行时数据结构，fork 出的子进程通过写时复制（COW）**直接继承这些"热"状态**，不需要重新解析 dex、初始化 ART、加载系统资源——冷启动一个 app 进程可以快一个数量级。  
-② **内存共享**：所有 App 进程与 zygote 共享同一份 framework 类/资源的物理页（dirty pages 也是共享的），fork 后立刻 exec 会把这些页全部变成私有、白白多耗几十 MB/进程。  
-③ **安全模型依旧成立**："特化"（specialize）是在 fork 之后、进入应用代码之前，由 zygote（root）一次性完成 setuid/setgid、selinux 上下文切换（seInfo）、seccomp 过滤器安装、关闭继承 fd 等降权动作，之后子进程再执行 `ActivityThread.main()`，应用代码跑起来时已经是受限 uid，**不存在"以 root 跑过应用代码"的窗口**。  
+为什么是 fork + specialize，而不是 fork + exec（或直接 exec）？ ① **启动速度**：zygote 在开机时已经 preload 了 framework 绝大部分类、资源和 ART 运行时数据结构，fork 出的子进程通过写时复制（COW）**直接继承这些"热"状态**，不需要重新解析 dex、初始化 ART、加载系统资源——冷启动一个 app 进程可以快一个数量级。
+② **内存共享**：所有 App 进程与 zygote 共享同一份 framework 类/资源的物理页（dirty pages 也是共享的），fork 后立刻 exec 会把这些页全部变成私有、白白多耗几十 MB/进程。
+③ **安全模型依旧成立**："特化"（specialize）是在 fork 之后、进入应用代码之前，由 zygote（root）一次性完成 setuid/setgid、selinux 上下文切换（seInfo）、seccomp 过滤器安装、关闭继承 fd 等降权动作，之后子进程再执行 `ActivityThread.main()`，应用代码跑起来时已经是受限 uid，**不存在"以 root 跑过应用代码"的窗口**。
 所以 `specialize` 的本质是：**fork 复制"热"进程映像 + exec 式的降权重置，但换来的地址空间不换**。
-
 
 ### 时序图①：从 AMS 到子进程入口
 
@@ -189,14 +184,13 @@ AMSZygoteProcesszygoteApp 子进程Process.start(entryPoint, uid, gids, …)star
 
 图 1 · 请求侧完整链路：注意"Runnable 一路 return 到 ZygoteInit.main 再 run()"的设计——子进程不会在 fork 现场执行应用代码
 
-
-## 02Zygote 侧：select 循环与特化 fork
+## 02 Zygote 侧：select 循环与特化 fork
 
 zygote 在 `ZygoteInit.main()` 完成 preload 后进入死循环，核心是 `ZygoteServer.runSelectLoop()`：用 `poll()` 同时盯着 **zygote 命令 socket**、**USAP 事件 fd 与 USAP 管道**：
 
 core/java/com/android/internal/os/ZygoteServer.java · runSelectLoop()（片段）
 
-```
+```java
 Runnable runSelectLoop(String abiList) {
     ArrayList<FileDescriptor> socketFDs = new ArrayList<>();
     ArrayList<ZygoteConnection> peers = new ArrayList<>();
@@ -223,7 +217,7 @@ Runnable runSelectLoop(String abiList) {
 
 core/java/com/android/internal/os/ZygoteConnection.java · processCommand()（片段）
 
-```
+```java
 Runnable processCommand(ZygoteServer zygoteServer, boolean multipleOK) {
     try (ZygoteCommandBuffer argBuffer = new ZygoteCommandBuffer(mSocket)) {
       while (true) {
@@ -237,7 +231,9 @@ Runnable processCommand(ZygoteServer zygoteServer, boolean multipleOK) {
         zygoteFd = zygoteServer.getZygoteSocketFileDescriptor();  // fd[1]：监听 socket
         ...
         if (parsedArgs.mInvokeWith != null || parsedArgs.mStartChildZygote
+
                 || !multipleOK || peer.getUid() != Process.SYSTEM_UID) {
+
             // 兜底路径：invoke-with、起子 zygote、非 system uid 请求……
             pid = Zygote.forkAndSpecialize(parsedArgs.mUid, parsedArgs.mGid,
                     parsedArgs.mGids, parsedArgs.mRuntimeFlags, rlimits,
@@ -270,7 +266,7 @@ fork 后父子分岔：父进程（zygote）把 pid 写回 socket 后返回 `nul
 
 core/java/com/android/internal/os/ZygoteInit.java · main() 尾部 / ZygoteConnection · handleChildProc()
 
-```
+```java
 // ZygoteInit.main()
 caller = zygoteServer.runSelectLoop(abiList);   // 子进程在这里"提前返回"
 ...
@@ -289,12 +285,11 @@ return ZygoteInit.zygoteInit(parsedArgs.mTargetSdkVersion,
 
 ```
 
-forkAndSpecialize（App）与 forkSystemServer 的关键区别 ① **降权目标不同**：App 侧 specialize 把进程切到 apk 的 uid/gid + 补充组，并按 `seInfo` 切换 selinux 上下文（`platform_app`/`untrusted_app` 等）；system_server 固定 uid 1000 且保留较完整 capabilities（main 分支上 capabilities 改为运行时 `capget()` 计算）。  
-② **seccomp**：App 子进程在 specialize 阶段安装 **app seccomp 过滤器**（按 targetSdk 选策略），system_server 走的是 init 阶段按 `system_server` 类型的策略，不在 forkSystemServer 里装 app 级过滤器。  
-③ **mount namespace**：App 侧按 `mountExternal` 建独立 mount ns，做外部存储 emulated 视图与 App 数据目录 bind-mount 隔离（`pkgDataInfoMap` 等）；system_server 与 zygote 共享根视图，不需要这些。  
-④ **继承 fd 的处理**：App fork 前显式收集 `fdsToClose`（session socket + 监听 socket），native specialize 里在降权前 **dup2 成 /dev/null**，保证新 App 进程拿不到 zygote 通信通道；forkSystemServer 场景里子进程反而要接管系统的核心 Binder 等通道。  
+forkAndSpecialize（App）与 forkSystemServer 的关键区别 ① **降权目标不同**：App 侧 specialize 把进程切到 apk 的 uid/gid + 补充组，并按 `seInfo` 切换 selinux 上下文（`platform_app`/`untrusted_app` 等）；system_server 固定 uid 1000 且保留较完整 capabilities（main 分支上 capabilities 改为运行时 `capget()` 计算）。
+② **seccomp**：App 子进程在 specialize 阶段安装 **app seccomp 过滤器**（按 targetSdk 选策略），system_server 走的是 init 阶段按 `system_server` 类型的策略，不在 forkSystemServer 里装 app 级过滤器。
+③ **mount namespace**：App 侧按 `mountExternal` 建独立 mount ns，做外部存储 emulated 视图与 App 数据目录 bind-mount 隔离（`pkgDataInfoMap` 等）；system_server 与 zygote 共享根视图，不需要这些。
+④ **继承 fd 的处理**：App fork 前显式收集 `fdsToClose`（session socket + 监听 socket），native specialize 里在降权前 **dup2 成 /dev/null**，保证新 App 进程拿不到 zygote 通信通道；forkSystemServer 场景里子进程反而要接管系统的核心 Binder 等通道。
 ⑤ main 分支上 forkSystemServer 还有额外的 MTE 内存标签、GWP-ASan 抽签、profiling 支持，而这些对 App fork 由 `runtimeFlags` 里逐项 bit 控制。
-
 
 ### USAP：非特化 App 进程池
 
@@ -302,7 +297,7 @@ forkAndSpecialize（App）与 forkSystemServer 的关键区别 ① **降权目�
 
 core/java/android/os/ZygoteProcess.java · shouldAttemptUsapLaunch()
 
-```
+```java
 private static boolean policySpecifiesUsapPoolLaunch(int zygotePolicyFlags) {
     /* 原注释：只有"延迟敏感且非系统进程"才走 USAP；
        系统进程同等重要，不应通过池化路径区分优先级 */
@@ -324,14 +319,13 @@ try (LocalSocket usapSessionSocket = zygoteState.getUsapSessionSocket()) {
 
 细节要点：USAP 池**默认关闭**（`mUsapPoolEnabled = false`，由 `persist.device_config.runtime_native.usap_pool_enabled` 等 prop 控制）；池耗尽时由 `runSelectLoop` 里的 `pollTimeoutMs` 触发延迟补池；wrapper 进程、非延迟敏感请求自动降级走普通 zygote fork。近年版本上 USAP 逐渐被"fork 本身已足够快 + forkSimpleApps 连续 fork"的策略边缘化。
 
-
-## 03子进程侧：main → attach → bindApplication
+## 03 子进程侧：main → attach → bindApplication
 
 子进程执行的第一个"应用框架代码"是入口类的 `main`：
 
 core/java/android/app/ActivityThread.java · main()（片段）
 
-```
+```java
 public static void main(String[] args) {
     Trace.traceBegin(Trace.TRACE_TAG_ACTIVITY_MANAGER, "ActivityThreadMain");
     AndroidOs.install();                        // 安装 selective syscall 拦截
@@ -362,7 +356,7 @@ public static void main(String[] args) {
 
 core/java/android/app/ActivityThread.java · attach(false, startSeq)（片段）
 
-```
+```java
 private void attach(boolean system, long startSeq) {
     ...
     if (!system) {
@@ -385,7 +379,7 @@ AMS 侧收到 Binder 调用后进入 `attachApplicationLocked()`：先用 `pid +
 
 services/core/java/com/android/server/am/ActivityManagerService.java · attachApplicationLocked()（片段）
 
-```
+```java
 // 1) 对账：pid 找 ProcessRecord，uid/startSeq 不匹配则拒绝（ SafetyNet 打点）
 synchronized (mPidsSelfLocked) { app = mPidsSelfLocked.get(pid); }
 if (app != null && (app.getStartUid() != callingUid || app.getStartSeq() != startSeq)) { ... }
@@ -417,14 +411,14 @@ thread.bindApplication(processName, appInfo, ..., providerList, instrumentationN
 
 core/java/android/app/ActivityThread.java · handleBindApplication()（前半）
 
-```
+```java
 private void handleBindApplication(AppBindData data) {
     VMRuntime.registerSensitiveThread();            // 主线程标记为 sensitive
     Process.setStartTimes(...);                      // 记录进程启动时刻（App Start Info）
     AppCompatCallbacks.install(data.disabledCompatChanges, ...);  // 兼容性开关
 
     mBoundApplication = data;
- 
+
    mConfigurationController.setConfiguration(data.config);
 
     // 进程改名：ps 里看到的进程名在此真正变成 app 进程名
@@ -447,7 +441,7 @@ private void handleBindApplication(AppBindData data) {
 
 core/java/android/app/ActivityThread.java · handleBindApplication()（后半）
 
-```
+```java
     // Application Context：注意先于 Application 对象创建
     final ContextImpl appContext = ContextImpl.createAppContext(this, data.info);
     ...
@@ -468,7 +462,6 @@ core/java/android/app/ActivityThread.java · handleBindApplication()（后半）
             }
         }
 
-
         mInstrumentation.onCreate(data.instrumentationArgs);
         try {
             // 应用代码真正开始执行的地方
@@ -484,7 +477,7 @@ core/java/android/app/ActivityThread.java · handleBindApplication()（后半）
 
 services/core/java/com/android/server/am/ActivityManagerService.java · finishAttachApplicationInner()（片段）
 
-```
+```java
 // 移除 soft/hard bind 超时定时器（对账通过才有资格走到这）
 mHandler.removeMessages(BIND_APPLICATION_TIMEOUT_SOFT_MSG, app);
 mHandler.removeMessages(BIND_APPLICATION_TIMEOUT_HARD_MSG, app);
@@ -520,14 +513,13 @@ ActivityThread 主线程AMSH（主线程 Handler）Looper.prepareMainLooper() �
 
 图 2 · attach → bindApplication → 组件调度：红线反向注册，蓝线 AMS 下发数据，绿线启动后组件投递
 
-
-## 04启动超时与失败处理
+## 04 启动超时与失败处理
 
 进程启动链路横跨两个进程、多段 Binder 与一条 socket，任何一段卡住都不能无限等。AMS 定义了两级预算：
 
 services/core/java/com/android/server/am/ActivityManagerService.java · 常量
 
-```
+```java
 static final int PROC_START_TIMEOUT = 10 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;   // fork 后 10s 内必须 attach
 static final int BIND_APPLICATION_TIMEOUT = 15 * 1000 * Build.HW_TIMEOUT_MULTIPLIER; // attach 后 15s 内必须完成 bind
 static final int PROC_START_TIMEOUT_WITH_WRAPPER = 1200*1000;  // invoke-with wrapper 场景放宽到 20 分钟
@@ -537,12 +529,11 @@ static final int BIND_APPLICATION_TIMEOUT_SOFT_MSG = 82;
 static final int BIND_APPLICATION_TIMEOUT_HARD_MSG = 83;
 ```
 
-
 ### ① PROC_START_TIMEOUT：10s 内没 attach
 
 ActivityManagerService.java · handleProcessStartOrKillTimeoutLocked()（片段）
 
-```
+```java
 void handleProcessStartOrKillTimeoutLocked(ProcessRecord app, boolean isKillTimeout) {
     final int pid = app.getPid();
     ...
@@ -565,7 +556,7 @@ void handleProcessStartOrKillTimeoutLocked(ProcessRecord app, boolean isKillTime
 
 ActivityManagerService.java · handleBindApplicationTimeoutSoft / Hard
 
-```
+```java
 private void handleBindApplicationTimeoutSoft(ProcessRecord app, int softTimeoutMillis) {
     // 仿广播投递超时：把进程"等待 CPU"的时间补回 hard 预算，仅宽限一次
     final long cpuDelayTime = app.getCpuDelayTime() - app.mProfile.mLastCpuDelayTime.get();
@@ -578,7 +569,6 @@ private void handleBindApplicationTimeoutSoft(ProcessRecord app, int softTimeout
     Slog.i(TAG, "Extending process start timeout by " + hardTimeoutMillis + "ms for " + app);
     ...
 }
-
 
 private void handleBindApplicationTimeoutHard(ProcessRecord app) {
     final String anrMessage;
@@ -593,12 +583,11 @@ private void handleBindApplicationTimeoutHard(ProcessRecord app) {
 
 `finishAttachApplicationInner()` 里 activity/service/broadcast 任一环节抛异常，`badApp = true`，进程被 `killLocked("error during init", REASON_INITIALIZATION_FAILURE)`。对账号不匹配、`mPendingStarts` 里找不到记录的"无主进程"，AMS 的处理更直接：`killProcessQuiet(pid)`。
 
-怎么区分这三类失败 ① **10s 没 attach** → EventLog `am_process_start_timeout`，进程被清理后可重试启动（常见于 fork 后系统负载极高、USAP 特化失败等）。  
-② **15s bind 没完成** → traces.txt 里能看到 `"failed to complete startup"` 的 App Start ANR，主线程栈顶通常卡在 `Application.onCreate` 或 provider `onCreate` 的同步 IO。  
+怎么区分这三类失败 ① **10s 没 attach** → EventLog `am_process_start_timeout`，进程被清理后可重试启动（常见于 fork 后系统负载极高、USAP 特化失败等）。
+② **15s bind 没完成** → traces.txt 里能看到 `"failed to complete startup"` 的 App Start ANR，主线程栈顶通常卡在 `Application.onCreate` 或 provider `onCreate` 的同步 IO。
 ③ **调度组件抛异常** → `ApplicationExitInfo` 的 `REASON_INITIALIZATION_FAILURE`，可用 `dumpsys activity exit-info` 查历史。
 
-
-## 05关键问答（面试高频）
+## 05 关键问答（面试高频）
 
 Q1 · 为什么 App 进程由 zygote fork 出来，而不是独立 exec？
 
@@ -612,11 +601,9 @@ Q3 · startSeq 是干什么的？
 
 system_server 侧 `startProcessLocked` 会为每次启动生成全局递增的 startSeq，作为参数 `seq=xxx` 附到 zygote 命令尾部；新进程在 `ActivityThread.main()` 解析出来，attach 时原样带回。AMS 用 `pid + uid + startSeq` 三元组对账，防止 pid 复用、旧进程迟到 attach、或 `mPidsSelfLocked` 尚未记账等竞态把进程绑到错误的 ProcessRecord 上。
 
-
 Q4 · USAP 是什么？为什么默认关？
 
 USAP（Unspecialized App Process）是 zygote 预先 fork 的未特化进程池：请求到来时直接对池内进程做 specialize，省掉 fork 耗时。启用条件苛刻（`mUsapPoolSupported && mUsapPoolEnabled` + 仅延迟敏感、非系统进程、参数不被 INVALID_USAP_FLAGS 排除），且池有补池、记账、事件 fd 等额外复杂度；main 分支上 `forkSimpleApps` 连续 fork 已把 fork 成本摊得很薄，USAP 默认关闭。
-
 
 Q5 · bindApplication 到底做了哪些事？顺序为什么重要？
 
@@ -630,56 +617,45 @@ Q7 · 为什么 zygote 的协议是"参数个数 + 换行分隔的文本"，还�
 
 socket 两端（system_server 与 zygote）需要一套无需序列化框架、fork 前即可流式解析的协议（main 分支用 `ZygoteCommandBuffer` 支持在 fork 现场继续读下一条命令）。文本协议的注入风险由发送端兜底：`zygoteSendArgsAndGetResult` 拒绝含 `\n` / `\r` / `\0` 的参数，保证"一行一个参数"的解析永不被伪造。
 
-
 Q8 · ActivityThread.main() 里 prepareMainLooper 之后、Looper.loop() 之前发生了什么？
 
 `setArgV0("<pre-initialized>")` 占位进程名 → 解析 startSeq → new ActivityThread → `attach(false)`（同步 Binder 调 `attachApplication`，其中 `bindApplication` 也在这一调用的执行过程中回到主线程执行）→ 设置 `sMainThreadHandler` → 进入 `Looper.loop()`。也就是说 **Application.onCreate 在 loop() 之前就已完成**，loop 之后只有组件调度消息。
 
-
-## 06调试与源码索引
+## 06 调试与源码索引
 
 | 文件（AOSP main）                                                          | 关键符号                                                                                                                                 | 看点                                               |
 |------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------|
-
 | `services/core/java/com/android/server/am/ProcessList.java`            | `startProcessLocked` / `handleProcessStart` / `startProcess` / `handleProcessStartedLocked` / `mAppZygotes`                          | uid/gids 定稿、entryPoint、App Zygote 分支、startSeq 记账 |
 | `services/core/java/com/android/server/am/ActivityManagerService.java` | `attachApplication` / `attachApplicationLocked` / `finishAttachApplicationInner` / `PROC_START_TIMEOUT` / `BIND_APPLICATION_TIMEOUT` | 对账、bindApplication 下发、超时与 badApp 清理              |
-
 | `core/java/android/os/Process.java`                                    | `start()`（`entryPoint="android.app.ActivityThread"` 的传递起点）                                                                           | 参数透传给 ZygoteProcess 单例                           |
 | `core/java/android/os/ZygoteProcess.java`                              | `start` / `startViaZygote` / `zygoteSendArgsAndGetResult` / `attemptUsapSendArgsAndGetResult` / `openZygoteSocketIfNeeded`           | socket 文本协议、USAP 策略、primary/secondary zygote 切换  |
-
 | `core/java/com/android/internal/os/ZygoteInit.java`                    | `main` / `zygoteInit` / `runSelectLoop` 的调用点（`caller.run()`）                                                                         | 子进程 Runnable 的最终执行点                              |
 | `core/java/com/android/internal/os/ZygoteServer.java`                  | `runSelectLoop` / `acceptCommandPeer`                                                                                                | poll 结构、USAP 管道与补池时机                             |
 | `core/java/com/android/internal/os/ZygoteConnection.java`              | `processCommand` / `handleChildProc` / `handleParentProc`                                                                            | fork 分岔、fdsToClose 注释、pid 回写                     |
-
 | `core/java/android/app/ActivityThread.java`                            | `main` / `attach` / `handleBindApplication` / `installContentProviders`                                                              | 主线程骨架、LoadedApk/Context/Application 装配           |
-
 
 | adb 命令                                               | 用途                                            |
 |------------------------------------------------------|-----------------------------------------------|
 | `am start -n pkg/.MainActivity`                      | 触发一次冷启动（配合 `am start -W` 看 TotalTime）         |
-| `ps -A | grep zygote` / `ps -A | grep <pkg>`         | 确认 zygote32/64 与目标 App 进程、其父进程应为 zygote       |
+| `ps -A \| grep zygote` / `ps -A \| grep <pkg>`         | 确认 zygote32/64 与目标 App 进程、其父进程应为 zygote       |
 | `dumpsys activity processes`                         | 查看所有 ProcessRecord、`mPendingStarts`、进程状态与 adj |
 | `dumpsys activity exit-info <pkg>`                   | 查 `REASON_INITIALIZATION_FAILURE` 等退出原因历史     |
 | `am monitor` / `watch logcat AmProcessStartTimeout`  | 捕获 10s 未 attach 超时事件                          |
 | Perfetto（`am_start` / `app_launch` / zygote trace 点） | fork→attach→bindApplication→onCreate 全程打点归因   |
 
-
-## 07一页速查
+## 07 一页速查
 
 | 问题                                  | 答案                                                                                                                       |
 |-------------------------------------|--------------------------------------------------------------------------------------------------------------------------|
-
 | App 进程的创建方式                         | system_server 请求 zygote **fork + specialize**，不是 exec                                                                    |
 | 入口类是谁定的                             | `ProcessList.startProcessLocked`：硬编码 `entryPoint = "android.app.ActivityThread"`，以文本参数传给 zygote                          |
 | zygote 怎么收到请求                       | `ZygoteProcess` 往 `/dev/socket/zygote` 写"参数个数 + 逐行参数"，zygote `runSelectLoop` poll 到后 `processCommand`                    |
-
 | 常规 App fork 的两条路径                   | 默认 `Zygote.forkSimpleApps()`（连续 fork）；invoke-with / 子 zygote / 非 system uid 走 `forkAndSpecialize()`                      |
 | 子进程从哪开始跑应用框架                        | `handleChildProc → zygoteInit → findStaticMain` 返回 Runnable，`ZygoteInit.main` 里 `caller.run()` → `ActivityThread.main()` |
 | 进程何时改名                              | `handleBindApplication` 里 `Process.setArgV0(processName)`（此前是 `<pre-initialized>`）                                       |
 | AMS 怎么确认是"自己要的进程"                   | `pid + uid + startSeq` 三元组对账，`mPidsSelfLocked` / `mPendingStarts` 双表兜底                                                   |
 | 两道超时                                | fork→attach：`PROC_START_TIMEOUT` 10s；attach→bind 完成：`BIND_APPLICATION_TIMEOUT` 15s（soft 补偿 CPU 等待，hard 记 App Start ANR）  |
-| Application.
-onCreate 与 Provider 的顺序 | 先 `installContentProviders`，后 `callApplicationOnCreate`                                                                  |
+| Application.onCreate 与 Provider 的顺序 | 先 `installContentProviders`，后 `callApplicationOnCreate`                                                                  |
 | 积压组件何时投递                            | bind 完成后 `finishAttachApplicationInner`：ATM(activities) → services → broadcasts → backup                                 |
 | USAP 默认状态                           | 关闭；且仅延迟敏感、非系统进程可用；wrapper 进程不适用                                                                                          |
 

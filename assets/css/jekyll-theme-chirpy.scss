@@ -1,0 +1,62 @@
+---
+---
+
+@use 'abstracts/variables' with (
+  $theme: '{{ site.theme_mode }}'
+);
+
+/* prettier-ignore */
+@use 'main
+{%- if jekyll.environment == 'production' -%}
+  .bundle
+{%- endif -%}
+';
+
+/* append your custom style below */
+
+/* —— 代码块排版优化 —— */
+div.highlighter-rouge {
+  margin-top: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+div.highlighter-rouge .highlight pre,
+div.highlighter-rouge .highlight code {
+  font-size: 0.84rem;
+  line-height: 1.6;
+  font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, Monaco, "Courier New", monospace;
+}
+
+div.highlighter-rouge .highlight pre.lineno {
+  font-size: 0.78rem;
+  opacity: 0.55;
+}
+
+div.highlighter-rouge .highlight {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+div.highlighter-rouge .highlight pre {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(127, 127, 127, 0.45) transparent;
+}
+
+div.highlighter-rouge .highlight pre::-webkit-scrollbar {
+  height: 6px;
+}
+
+div.highlighter-rouge .highlight pre::-webkit-scrollbar-thumb {
+  background: rgba(127, 127, 127, 0.45);
+  border-radius: 3px;
+}
+
+div.highlighter-rouge .highlight pre::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 代码块上方的小标题（文件路径等）更紧凑 */
+div.highlighter-rouge + p,
+p + div.highlighter-rouge {
+  margin-top: 0.5rem;
+}

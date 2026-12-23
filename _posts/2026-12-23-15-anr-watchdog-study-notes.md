@@ -9,16 +9,16 @@ tags: [Knowledge, Android, Framework]
 permalink: /kb/framework/15-anr-watchdog-study-notes/
 ---
 {% raw %}
+
 # ANR 与 Watchdog 源码走读
 
 超时矩阵 → appNotResponding → AnrHelper → /data/anr traces → 弹框/静默/kill　·　基于 AOSP `main` 分支（2026-11 快照，经 aosp-mirror GitHub 镜像取证），代码有删减、行号以实际拉取快照为准
 
-先立住三个容易答错的点（2026-11 main 分支取证） ① **ANR 不一定弹框**：`ProcessErrorStateRecord.isSilentAnr()` 返回 true（后台进程且不可见）时直接 `killLocked("bg anr")`，全程无对话框。  
-② **ANR 进程不一定当场被杀**：前台 ANR 只是把 `SHOW_NOT_RESPONDING_UI_MSG` 发给 `mUiHandler` 弹框，用户点"等待"就继续活着；`WindowProcessController.appNotResponding()` 返回 true（有 ANR controller 接管）时 AMS 甚至直接 return。  
+先立住三个容易答错的点（2026-11 main 分支取证） ① **ANR 不一定弹框**：`ProcessErrorStateRecord.isSilentAnr()` 返回 true（后台进程且不可见）时直接 `killLocked("bg anr")`，全程无对话框。
+② **ANR 进程不一定当场被杀**：前台 ANR 只是把 `SHOW_NOT_RESPONDING_UI_MSG` 发给 `mUiHandler` 弹框，用户点"等待"就继续活着；`WindowProcessController.appNotResponding()` 返回 true（有 ANR controller 接管）时 AMS 甚至直接 return。
 ③ **Watchdog ≠ ANR**：Watchdog 监护的是 `system_server` 自己的关键线程/锁，超时输出 trace 后 `Process.killProcess(myPid) + System.exit(10)` **自杀重启整个 framework**；ANR 是杀（或惩罚）某个 App 进程。
 
-
-## 00全链路鸟瞰
+## 00 全链路鸟瞰
 
 一句话概括：**system_server 里到处埋着"闹钟"（超时矩阵），任何一个前台组件超过配额没干完活，AMS 就把 ANR 事件排进 `AnrHelper` 队列；AnrConsumer 线程异步收集 `/data/anr/` 下的全量 trace，再按"可见性"决定弹框还是静默杀掉。而 system_server 自身卡死则由 Watchdog 用另一套更狠的机制兜底——杀自己。**
 
@@ -29,26 +29,20 @@ App 主线程InputDispatcher(native)AMS / WMSAnrHelperAnrConsumer 线程输入�
 为什么收集 trace 要异步 + "抢跑"？
  源码注释原话：主进程的 dump *"can go stale in a few hundred milliseconds, and the average full ANR dump takes a few seconds"*（AnrHelper.java）。所以 `appNotResponding()` 一进来就先把 **肇事 pid** 丢给 early dump 线程池立刻抓快照，剩余 pid（系统进程、对端进程等）排队由 AnrConsumer 慢慢补。这就是为什么 `/data/anr/` 里肇事进程的栈往往"最新鲜"，后面的系统进程栈反而可能是几秒后的状态。
 
-
-## 01ANR 超时矩阵
+## 01 ANR 超时矩阵
 
 硬数字所有数值均从 main 分支源码常量中核实（`Build.HW_TIMEOUT_MULTIPLIER` 为编译期倍率，默认 1，下表按默认值写）：
 
 | 类型                   | 超时     | 常量（实际取证的值）                                                                                                                                                    | 源码位置                                                                                                                                                                                         |
-
 |----------------------|--------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **输入事件派发**           | `5s`   | `IInputConstants.UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS = 5000` → `InputConstants.DEFAULT_DISPATCHING_TIMEOUT_MILLIS = 5000 × HW_TIMEOUT_MULTIPLIER` | `core/java/android/os/IInputConstants.aidl:26`、`InputConstants.java:21`；Java 侧由 `ActivityTaskManagerService` 读取（instrumentation 调试时放宽为 60s，`INSTRUMENTATION_KEY_DISPATCHING_TIMEOUT_MILLIS`） |
-
 | **前台广播**             | `10s`  | `BROADCAST_FG_TIMEOUT = 10 * 1000 * HW_TIMEOUT_MULTIPLIER`                                                                                                    | `ActivityManagerService.java:581`，构造 `foreConstants` 注入 `BroadcastQueueModernImpl`（~L18960）                                                                                                  |
-| **后台广播**             | `60s`  | `BROADCAST_BG_TIMEOUT = 60 * 1000 * HW_TIMEOUT_MULTIPLIER`                                                                                                    | `ActivityManagerService.java:582`，注入 `backConstants`；modern impl 按 `r.isForeground()` 选 `mFgConstants.TIMEOUT / mBgConstants.TIMEOUT`（`BroadcastQueueModernImpl.
-java:1145`）                  |
+| **后台广播**             | `60s`  | `BROADCAST_BG_TIMEOUT = 60 * 1000 * HW_TIMEOUT_MULTIPLIER`                                                                                                    | `ActivityManagerService.java:582`，注入 `backConstants`；modern impl 按 `r.isForeground()` 选 `mFgConstants.TIMEOUT / mBgConstants.TIMEOUT`（`BroadcastQueueModernImpl.java:1145`）                  |
 | **Service（前台）**      | `20s`  | `DEFAULT_SERVICE_TIMEOUT = 20 * 1000 * HW_TIMEOUT_MULTIPLIER`                                                                                                 | `ActivityManagerConstants.java:313`；`ActiveServices` 按 `execStartForeground` 与进程前台态选择（L7536-7537）                                                                                            |
-| **Service（后台）**      | `200s` | `DEFAULT_SERVICE_BACKGROUND_TIMEOUT = DEFAULT_SERVICE_TIMEOUT * 10`                                                                                           | `ActivityManagerConstants.
-java:318`                                                                                                                                                          |
+| **Service（后台）**      | `200s` | `DEFAULT_SERVICE_BACKGROUND_TIMEOUT = DEFAULT_SERVICE_TIMEOUT * 10`                                                                                           | `ActivityManagerConstants.java:318`                                                                                                                                                          |
 | **Provider publish** | `10s`  | `CONTENT_PROVIDER_PUBLISH_TIMEOUT_MILLIS = 10 * 1000 * HW_TIMEOUT_MULTIPLIER`                                                                                 | `ContentResolver.java:786`；AMS 以 `CONTENT_PROVIDER_PUBLISH_TIMEOUT_MSG` 定时（`ActivityManagerService.java:4619-4622`）                                                                          |
 
 别把矩阵背成"拍脑袋数字" 面试说出数值只是及格线，加分点是说出**乘数机制**：所有值都乘 `Build.HW_TIMEOUT_MULTIPLIER`（给低速车机/IoT 设备留余量），且多数可通过 Settings/DeviceConfig 覆盖（如 `BroadcastConstants` 走 `Settings.Global.BROADCAST_FG_CONSTANTS`）。另外注意：现代广播队列里**前台/后台是两条独立配置**，超时值由 `BroadcastRecord.isForeground()` 决定，不是队列级别一刀切。
-
 
 ### 还有几个不进经典矩阵、但同属一族的超时
 
@@ -56,14 +50,13 @@ java:318`                                                                       
 - **startForeground 超时**：`SERVICE_START_FOREGROUND_TIMEOUT`（`ActivityManagerConstants`），`startForeground()` 迟迟不被调用的另一半检测。
 - **输入 60s 特例**：instrumentation 运行时输入超时放宽到 60 秒，自动化测试不再被 5s 打断。
 
-
-## 02ANR 判定链路源码走读
+## 02 ANR 判定链路源码走读
 
 ### 2.1 入口收敛：AMS.appNotResponding
 
 frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java
 
-```
+```java
 // AMS ~L6982：对外统一入口，各路超时最终都汇到这里
 public void appNotResponding(final String reason) {
     appNotResponding(reason, /*isContinuousAnr*/ false);
@@ -78,12 +71,11 @@ final AnrHelper mAnrHelper = new AnrHelper(this);
 
 谁会调用它？三类：**① WMS 侧输入超时回调**（InputDispatcher 判定 window 无响应后经 `InputManagerCallback` 上抛）；**② AMS 内部定时消息**——`SERVICE_TIMEOUT_MSG`、`BROADCAST_TIMEOUT`（由 `BroadcastQueueModernImpl` 的 `MSG_DELIVERY_TIMEOUT` 触发）、`CONTENT_PROVIDER_PUBLISH_TIMEOUT_MSG`；**③ 主动判定**，如进程启动超时 `TimeoutRecord.forAppStart()`。所有路径携带一个 `TimeoutRecord`（原因 + 延迟统计）。
 
-
 ### 2.2 AnrHelper：排队 + 去重 + 抢跑 dump
 
 frameworks/base/services/core/java/com/android/server/am/AnrHelper.java
 
-```
+```java
 // 同一 pid 的重复 ANR 会被三道闸拦掉（节选）：
 if (mProcessingPid == incomingPid) { // 正在处理的
     Slog.i(TAG, "Skip duplicated ANR, pid=" + incomingPid); return;
@@ -107,12 +99,11 @@ startAnrConsumerIfNeeded();  // CAS 保证只起一个 "AnrConsumer" 线程
 
 设计要点 ANR 处理是**全局串行**的（单消费线程）。多个 App 同时 ANR 时排队处理，避免 dump trace 的 IO 风暴反过来拖死 system_server；同时 `mProcessingPid`/`mTempDumpedPids`/队列三重去重，防止同一进程被多个超时源（比如输入超时 + 广播超时同时到期）重复处理。
 
-
 ### 2.3 ProcessErrorStateRecord.appNotResponding：收尾与分流
 
 frameworks/base/services/core/java/com/android/server/am/ProcessErrorStateRecord.java（~L293 起）
 
-```
+```java
 // 正在调试的进程：完全跳过（连 trace 都不收）
 if (mApp.isDebugging()) { Slog.i(TAG, "Skipping debugged app ANR"); return; }
 
@@ -121,7 +112,6 @@ if (isSilentAnr() && !mApp.isDebugging()) {
     mApp.killLocked("bg anr", ApplicationExitInfo.REASON_ANR, true);
     return;
 }
-
 
 // 关键分流②：前台进程 → 弹 "App Not Responding" 对话框
 Message msg = Message.obtain();
@@ -135,23 +125,21 @@ mService.mUiHandler.sendMessageDelayed(msg, anrDialogDelayMs);
 
 `isSilentAnr()` 的判定就一行：`return !getShowBackground() && !isInterestingForBackgroundTraces();`——即**用户根本看不见这个进程**时，弹框毫无意义，直接静默杀掉。这也解释了线上大量 ANR 为什么"用户无感"：后台进程的 ANR 不会打断任何人，只留下 `/data/anr/` 和 dropbox 记录。
 
-
 ### 2.4 kill 时机
 
 - 入口早期就有一次 `mApp.killLocked("anr", REASON_ANR, true)` 的预备调用（`appEarlyNotResponding` 回调路径），防 trace 收集期间进程又活了造成状态错乱；
 - 静默 ANR 路径：trace 写完 → `killLocked("bg anr")`；
 - 前台 ANR：进程先活着弹框，用户选"关闭应用"才杀；选"等待"则继续跑（但 `notResponding` 标记与 exitReason 已记录）。
 
-## 02+各超时源的代码现场
+## 02 +各超时源的代码现场
 
 取证矩阵里每个数字在源码里都有一个"上闹钟"的位置，逐个看一遍，面试被追问细节时才有底气。
 
-
-### 2B.1 广播超时：BroadcastQueueModernImpl 按 receiver 计时
+### 2 B.1 广播超时：BroadcastQueueModernImpl 按 receiver 计时
 
 frameworks/base/services/core/java/com/android/server/am/BroadcastQueueModernImpl.java
 
-```
+```java
 // 每个 receiver 的投递都有独立的软超时（~L1145）
 final int softTimeoutMillis = (int) (r.isForeground()
         ? mFgConstants.TIMEOUT      // 10s，来自 AMS.BROADCAST_FG_TIMEOUT
@@ -168,12 +156,11 @@ mLocalHandler.sendMessageAtTime(..., Message.obtain(mLocalHandler,
 
 goAsync / 有序广播怎么算时 调了 `goAsync()` 的 receiver 在 `onReceive()` 返回后仍处于"未完成"状态，超时窗一直开到 `PendingResult.finish()` 为止——后台广播 60s 的宽限就是给这种异步场景的；有序广播则是每个 receiver 依次计时，前面任何一个卡住，整条链都过不去。
 
-
-### 2B.2 Service 超时：ActiveServices 的两档闹钟
+### 2 B.2 Service 超时：ActiveServices 的两档闹钟
 
 frameworks/base/services/core/java/com/android/server/am/ActiveServices.java
 
-```
+```java
 // 超时值的选择（~L7536）：进程前台态决定走哪一档
 final long timeout = (foreground
         ? mAm.mConstants.SERVICE_TIMEOUT            // 20s（前台）
@@ -186,12 +173,11 @@ mAm.mHandler.sendMessageAtTime(mAm.mHandler.obtainMessage(
 
 注意"前台 Service 超时"和"`startForeground()` 超时"是两件事：后者是 `startForegroundService()` 启动的服务必须在一个更短的窗（`SERVICE_START_FOREGROUND_TIMEOUT`）内调 `startForeground()`，否则抛 `ForegroundServiceDidNotStartInTimeException`（这是 crash，不是 ANR）。面试区分这两者很加分。
 
-
-### 2B.3 Provider 超时：publish 的 10 秒之约
+### 2 B.3 Provider 超时：publish 的 10 秒之约
 
 ActivityManagerService.java（~L4619）+ ContentResolver.java（L786）
 
-```
+```java
 // AMS 等 provider 进程发布完成
 Message msg = mHandler.obtainMessage(CONTENT_PROVIDER_PUBLISH_TIMEOUT_MSG);
 mHandler.sendMessageAtTime(msg, endTime);   // endTime = now + 10s
@@ -203,12 +189,11 @@ public static final int CONTENT_PROVIDER_PUBLISH_TIMEOUT_MILLIS =
 
 应用进程启动 provider（`acquireProvider` 触发进程启动 + `onCreate`）超过 10s 还没 publish，AMS 主动 `appNotRespondingViaProvider` → ANR。常见病因：provider 的 `onCreate` 里做数据库迁移/大文件初始化。旁边还有个 `CONTENT_PROVIDER_RETAIN_TIME = 20s`（ActivityManagerConstants.java:199），那是空闲 provider 的保留时间，与 ANR 无关，别混。
 
-
-### 2B.4 输入超时：native 判定，Java 收口
+### 2 B.4 输入超时：native 判定，Java 收口
 
 core/java/android/os/IInputConstants.aidl（L26）→ services/core/java/com/android/server/wm/ActivityTaskManagerService.java（~L4968）
 
-```
+```java
 // 5s 的源头（aidl 常量）
 const int UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS = 5000;
 
@@ -224,8 +209,7 @@ return DEFAULT_DISPATCHING_TIMEOUT_MILLIS;
 
 流程上 InputDispatcher（native）把事件派给 focused window 后开始计时；窗口超时未消费（事件还压在 InputQueue/应用侧没回执），native 侧标记 `no_window_response` 类状态，经 `InputManagerCallback` 回到 Java（WMS → ATMS/AMS），最终仍汇入 `mAnrHelper.appNotResponding(...)` 同一条链——**四种超时源，一个收口**。
 
-
-## 03Watchdog：system_server 的自我监护
+## 03 Watchdog：system_server 的自我监护
 
 App 卡死杀 App 就行，可 `system_server` 自己卡死没有任何外部裁判——Watchdog 就是那个自聘裁判：它让关键线程**周期性"喂狗"**（check-in），狗饿过头就收 trace、杀自己、让整个 framework 重启。
 
@@ -233,7 +217,7 @@ App 卡死杀 App 就行，可 `system_server` 自己卡死没有任何外部裁
 
 frameworks/base/services/core/java/com/android/server/Watchdog.java
 
-```
+```java
 // Watchdog.java ~L101
 
 private static final long DEFAULT_TIMEOUT = DB ? 10 * 1000 : 60 * 1000;
@@ -261,10 +245,9 @@ addMonitor(new BinderThreadMonitor());
 
 两类 Checker 的本质区别：**Monitor 是"锁还拿不拿得到"**（狗叫时主动去碰它的锁），**HandlerChecker 是"线程还跑不跑得动"**（post 一个消息看它多久被处理）。一个盯死锁，一个盯主线程/工作线程卡顿，合起来覆盖 system_server 最常见的两种死法。
 
-
 ### 3.2 喂狗循环与判定
 
-```
+```java
 // Watchdog.java ~L748 / ~L879：每半个超时周期跑一轮
 private int evaluateCheckerCompletionLocked() {
     // 取所有 Checker 中"最慢完成度"：WAITING → WAITED_HALF → OVERDUE
@@ -284,12 +267,10 @@ Watchdog.run() 主循环每 DEFAULT_TIMEOUT/2（默认 30s）评估一轮schedul
 
 图 2 · Watchdog 喂狗循环：COMPLETED 继续转圈；半程超时只记 pre_watchdog；全程超时收 trace 后杀 system_server 自杀重启
 
-
-Watchdog kill 的三个"仁慈开关"（源码实证） ① `Debug.isDebuggerConnected()` / 曾经连过：不杀，方便断点调试；  
-② `allowRestart == false`（如 `am crash system_server` 之外的某些测试场景、`mAllowRestart` 被关）：只记录不杀；  
-③ 有 `IActivityController`（如自动化测试框架）时先问它：`systemNotResponding()` 返回 ≥0 就继续等。  
+Watchdog kill 的三个"仁慈开关"（源码实证） ① `Debug.isDebuggerConnected()` / 曾经连过：不杀，方便断点调试；
+② `allowRestart == false`（如 `am crash system_server` 之外的某些测试场景、`mAllowRestart` 被关）：只记录不杀；
+③ 有 `IActivityController`（如自动化测试框架）时先问它：`systemNotResponding()` 返回 ≥0 就继续等。
 否则 `Process.killProcess(Process.myPid()); System.exit(10);`（Watchdog.java ~L960-961），init 检测到 zygote 死亡级联重启。
-
 
 ### 3.3 system_server 里谁在被监护
 
@@ -298,15 +279,13 @@ Watchdog kill 的三个"仁慈开关"（源码实证） ① `Debug.isDebuggerCon
 | `addThread(handler)`  | UI 线程、`FgThread`、`DisplayThread`、`AnimationThread` 等                                                  | 线程消息队列是否还能消化（打卡 Runnable post 得进去才算活）               |
 | `addMonitor(monitor)` | AMS、PMS、PowerManagerService、PackageManagerService、NetworkManagementService 等实现 `Watchdog.Monitor` 的服务 | 服务的内部锁是否还能被获取（`monitor()` 即一句 `synchronized(this)`） |
 | `BinderThreadMonitor` | system_server 的 binder 线程池                                                                            | binder 线程是否全部阻塞（耗尽 = 系统级瘫痪前兆）                       |
-
 | 注册位置                  | `SystemServer.startBootstrapServices()` 最早阶段 `Watchdog.getInstance().start()`，各服务 init 时自行注册          | ——                                                  |
 
 为什么 UI 线程最优先被盯 system_server 的主线程（UI 线程）跑着 `SystemServer.run()` 的大本营和大量 binder oneway 回调；AMS 的许多入口（如 `broadcastIntent`）也直接跑在它上面。它一卡，后面所有服务的锁竞争、生命周期派发全部堵成多米诺——所以 HandlerChecker 的第一个注册者永远是它。
 
-
 ### 3.4 Watchdog 输出长什么样
 
-```
+```java
 // Watchdog.java ~L980-1032（logWatchog 内部）
 final String dropboxTag;
 if (doWaitedPreDump) { dropboxTag = "pre_watchdog"; }
@@ -321,19 +300,24 @@ SystemClock.sleep(5000);  // "系统都卡这么久了，多等一秒不吃亏"�
 
 落盘位置与 ANR trace 同为 `/data/anr/`（文件名 `Watchdog_*` 前缀），同时 dropbox 里出现 `system_server_watchdog` 条目。排查系统重启时先 `ls /data/anr/ | grep Watchdog`，再看 dropbox。
 
-
-## 04trace 文件结构怎么读
+## 04 trace 文件结构怎么读
 
 ### 4.1 /data/anr/ 目录与文件头
 
-```
+```bash
+
 # 一台刚出过 ANR 的设备
+
 adb shell ls /data/anr/
+
 # anr_2026-11-26-17-20-01-234   ← ANR 全量 trace（多进程拼一份）
+
 # Watchdog_2026-11-26-...-456   ← Watchdog 收的 system_server trace
+
 # trace00 / trace01 ...         ← 环形滚动的历史文件（老版本布局）
 
 # 文件头（每个 trace 文件开头）
+
 ----- pid 12345 at 2026-11-26 17:20:01 -----
 Cmd line: com.example.app            ← 先认进程，再认线程
 Build fingerprint: 'google/.../userdebug'
@@ -342,14 +326,15 @@ ABI: 'arm64'
 
 一个 ANR trace 文件 = **文件头 + 若干个进程段**：第一个段是肇事进程（AnrHelper 的 early dump，保证最新鲜），后面跟 system_server、可能的对端进程（binder 对端）、被 `mInterestingJavaPids` 收录的其他相关进程。每段以 `----- pid NNNN -----` 开始、`----- end NNNN -----` 结束。
 
-
 ### 4.2 单线程栈怎么读
 
-```
+```text
 "main" prio=5 tid=1 Blocked          ← 线程名 / 优先级 / tid / ★Java 线程状态★
+
   | group="main" sCount=1 dsCount=0 flags=1 obj=0x12c4a000 self=0x7a3c...
   | sysTid=12346 nice=-10 cgrp=default sched=0/0 handle=0x7b1f...
   | state=S schedstat=( 128000000 240000000 305 ) utm=12 stm=2 core=6
+
                              ↑ 累计运行/等待时间(ns)与调度次数——判断"忙死了"还是"闲死了"
 
   at com.example.app.NetworkRepo.fetch(NetworkRepo.java:42)
@@ -360,7 +345,6 @@ ABI: 'arm64'
   #00 pc ... ioctl   ← 卡在 binder 驱动 = 对端(system_server/其他进程)不回话
 ```
 
-
 ### 4.3 线程状态与"凶手模式"速判
 
 | 主线程状态                                 | 含义                 | 常见病因                                                                         |
@@ -370,16 +354,13 @@ ABI: 'arm64'
 | `Sleeping` / `Native`（在 `ioctl/read`） | 卡在系统调用             | **binder 对端不响应**（最常见：主线程同步 binder 到一个也在等 system_server 的进程 → 环）、网络/socket 阻塞 |
 | `Runnable`                            | 在跑但没跑完             | 死循环或巨量计算；看 `schedstat` 的 utm/stm 是否持续增长                                      |
 
-
 Binder 线程耗尽如何导致 ANR 每个进程的 binder 线程池默认 **16 个**（`DEFAULT_MAX_BINDER_THREADS`）。当 16 个 `binder:pid_N` 线程全部阻塞在慢操作（慢 DB、慢 SP、持锁的 provider 调用），后续到达的 binder 请求只能在驱动队列里排队——其中就包括 **system_server 发来的输入事件派发回调 / 生命周期事务**。于是：主线程明明空闲，却"收不到"事务 → 5s/10s 计时到期 → ANR。trace 特征：`binder:12345_1.._16` 全部 `Native` 且栈底是 `__ioctl`，同时主线程 `Native` 停在 `epoll_wait` 之后被"饿死"。这也是 Watchdog 专门用 `BinderThreadMonitor` 盯 system_server 自己 binder 线程的原因——同一套病，系统进程也会得。
-
 
 ### 4.4 ANR annotation → 病因对照表
 
 `logcat` 里 `ANR in xxx (yyy)` 下一行的 `Reason:`（即源码里的 annotation，取自 `TimeoutRecord.mReason`）已经把超时源写明了，先读它再开 trace：
 
 | annotation 关键词                                   | 超时源                  | trace 第一眼看哪                                             |
-
 |--------------------------------------------------|----------------------|---------------------------------------------------------|
 | `Input dispatching timed out`                    | 输入 5s                | 主线程状态 + binder 线程池是否耗尽 + InputQueue 是否有未处理事件            |
 | `Broadcast of Intent` / `BroadcastTimeout`       | 广播 10s/60s           | 主线程 `onReceive` 位置；goAsync 的 `PendingResult` 是否没 finish |
@@ -387,8 +368,7 @@ Binder 线程耗尽如何导致 ANR 每个进程的 binder 线程池默认 **16 
 | `Timeout publishing content provider`            | Provider publish 10s | `ContentProvider.onCreate`（DB 迁移重灾区）                    |
 | `App start timeout`（`TimeoutRecord.forAppStart`） | 进程/Activity 启动超时     | 冷启动路径：Application attach、ContentProvider init、首帧        |
 
-
-## 05真实案例排查套路
+## 05 真实案例排查套路
 
 SOP拿到一份 `/data/anr/` trace，按固定六步走，两分钟内定位 80% 的案例：
 
@@ -405,8 +385,7 @@ trace 里的 priority/scheduler 信息怎么用 `nice=-10`（前台主线程通�
 
 ### 案例模板：输入 ANR + 锁等待
 
-
-```
+```bash
 // logcat
 ANR in com.example.app (com.example.app/.MainActivity)
 Reason: Input dispatching timed out (Waiting to send key event because the focused
@@ -423,7 +402,6 @@ Reason: Input dispatching timed out (Waiting to send key event because the focus
 
 结论一句话就能写进 bug 单： **binder 回调线程持业务锁执行慢 IO（SP 全量读），主线程等锁导致输入超时**。修复方向不是"加线程"，而是让 binder 回调别碰大锁/慢 IO。
 
-
 ### 5.2 留证的第二落点：dropbox 与 ApplicationExitInfo
 
 `/data/anr/` 只有 root/debuggable 设备可直接读，量产设备上排查线上 ANR 依赖两条间接通道：
@@ -433,8 +411,7 @@ Reason: Input dispatching timed out (Waiting to send key event because the focus
 
 线上归因小技巧 statsd 的 `ANR_OCCURRED` atom 里带了 `isInstantApp / foreground_state / process_class` 等维度（ProcessErrorStateRecord 源码可见），Play Console / 内部口径的 ANR 率就是从它聚合的。归因时先分桶"前台可见 ANR"（伤害用户）与"后台静默 ANR"（伤害电量/稳定性指标），两类的修复优先级和手法完全不同。
 
-
-## 06关键问答（面试高频）
+## 06 关键问答（面试高频）
 
 Q1 · ANR 一定会弹框吗？
 
@@ -444,7 +421,6 @@ Q2 · 发生 ANR 后进程一定被杀吗？
 
 不一定。前台 ANR 弹框后进程继续存活：用户点"等待"就一直活着，点"关闭应用"才走 `killLocked`。真正的"立刻杀"只发生在静默 ANR 路径和 trace 收集早期的预防性 `appEarlyNotResponding` kill 回调。但无论杀不杀，`ApplicationExitInfo(REASON_ANR)`、statsd 的 `ANR_OCCURRED`、dropbox 的 `anr` 条目都已落账，"用户取消了"不影响系统侧记录。
 
-
 Q3 · Watchdog 和 ANR 的区别？
 
 三点：**对象**——ANR 管 App 进程（+ AMS 内对 App 行为的计时），Watchdog 只管 system_server 自己（受监护线程 + Monitor 锁 + Binder 线程池）；**超时**——ANR 矩阵 5s/10s/20s/60s/200s 分场景，Watchdog 默认 60s（debuggable 构建 10s）；**处置**——ANR 弹框或静默杀 App，Watchdog 收完 trace 直接 `Process.killProcess(myPid)+System.exit(10)` 自杀，导致 zygote 级联重启、整个 framework 重新拉起（手机表现为短暂黑屏回到 launcher）。二者产出都进 `/data/anr/`，dropbox 标签不同（`anr` vs `watchdog`/`pre_watchdog`）。
@@ -453,7 +429,6 @@ Q4 · 为什么 binder 线程耗尽会引发 ANR？明明主线程没在干活�
 
 因为 Android 的输入事件、生命周期事务都是 system_server 通过 **binder 同步调用**送进 App 的。App 的 binder 线程池默认 16 线程，若全部阻塞在慢操作（慢 DB/SP、持锁 IO、互相等锁），新事务只能在驱动队列排队；主线程没收到事务，看起来"空闲"，InputDispatcher 侧却已 5s 未完成派发 → ANR。trace 特征：16 个 `binder:pid_N` 线程全 Native 停在 `ioctl`。所以 ANR 分析不能只看主线程，**binder 线程也是"主线程的一部分"**。
 
-
 Q5 · Watchdog 为什么同时要 Monitor 接口和 HandlerChecker 两套机制？
 
 两套机制盯两种死法。**HandlerChecker**（`addThread`）验证"线程还能不能执行消息"：post 一个打卡任务，跑不到就是卡了——盯线程卡顿/消息队列堵塞。**Monitor**（`addMonitor`）验证"锁还能不能被获取"：Watchdog 线程周期性调用各服务的 `monitor()`，里面就一句 `synchronized(this)`，拿不到锁就挂在那——盯死锁（典型如某服务持锁等 binder，全局 AMS 锁被拖死）。Binder 线程池还有专门的 `BinderThreadMonitor`，因为 system_server 的 binder 线程耗尽约等于系统瘫痪。三者互补，缺一个就有盲区。
@@ -461,7 +436,6 @@ Q5 · Watchdog 为什么同时要 Monitor 接口和 HandlerChecker 两套机制�
 Q6 · trace 里的 priority/scheduler 信息怎么用？
 
 每线程元信息行有四个关键字段：`prio/nice`（调度优先级，前台主线程通常 -10）、`cgrp`（所属控制组，`background` 意味着被限流）、`schedstat=(runtime wait nsched)`（累计运行/等待时间与调度次数）、`state`（内核态 R/S/D）。用法：**nice 正常但卡 → 排除抢占，查锁/binder**；**cgrp=background 还在等前台事务 → 查进程组设置（oom adj 联动）**；**schedstat runtime 巨大 → CPU 密集死循环**；**wait 巨大 → CPU 饥饿/限流**。配合 trace 尾部的 CPU 统计段交叉验证。
-
 
 Q7 · 前台广播 10s 是"整个广播串行 10s"吗？超时后系统做什么？
 

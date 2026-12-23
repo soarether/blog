@@ -9,19 +9,19 @@ tags: [Knowledge, Android, Framework]
 permalink: /kb/framework/01-android-init-process-study-notes/
 ---
 {% raw %}
+
 # Android init 进程启动源码走读
 
 kernel_init → FirstStageMain → SetupSelinux → SecondStageMain → init.rc → zygote　·　基于 AOSP `main` 分支（2026-11 快照 / `system/core/init`），内核侧参考 Linux `init/main.c`；代码均为节选删减版，行号以实际源码为准
 
-相对 Android 12 的主要变化（2026-11 main 分支） ① 一阶段新增 `clearenv()`、`bootconfig` 读取、`LoadKernelModules()`（内核模块加载挪进一阶段、支持并行）与 `MaybeResumeFromHibernation()`；CHECKCALL 从"失败立即 FATAL"改为收集后统一上报。  
-② SELinux 阶段重构为 `LoadSelinuxPolicyAndroid()` / `LoadSelinuxPolicyMicrodroid()`（Microdroid 虚拟化支持），并在最后一次 exec 前新增 `SetupOverlays()` —— 存在 overlayfs overlay 时会先 exec `overlay_remounter` 再 exec 回 second_stage，相当于多绕一跳。  
-③ 二阶段属性服务拆成**两条线程 + 两个 socket**（system 专用 0660 + 普通 0666），并可选 `PersistWriteThread` 异步写 persist 属性；epoll 用 `SetFirstCallback()` 保证每轮事件先收尸。  
+相对 Android 12 的主要变化（2026-11 main 分支） ① 一阶段新增 `clearenv()`、`bootconfig` 读取、`LoadKernelModules()`（内核模块加载挪进一阶段、支持并行）与 `MaybeResumeFromHibernation()`；CHECKCALL 从"失败立即 FATAL"改为收集后统一上报。
+② SELinux 阶段重构为 `LoadSelinuxPolicyAndroid()` / `LoadSelinuxPolicyMicrodroid()`（Microdroid 虚拟化支持），并在最后一次 exec 前新增 `SetupOverlays()` —— 存在 overlayfs overlay 时会先 exec `overlay_remounter` 再 exec 回 second_stage，相当于多绕一跳。
+③ 二阶段属性服务拆成**两条线程 + 两个 socket**（system 专用 0660 + 普通 0666），并可选 `PersistWriteThread` 异步写 persist 属性；epoll 用 `SetFirstCallback()` 保证每轮事件先收尸。
 ④ rc 解析入口不变，但排队的 builtin action 变多：`SetKptrRestrict`、`TestPerfEventSelinux`、`ConnectEarlyStageSnapuserd`、`SetMmapRndBits`、`KeychordInit`、`OpenAndSaveStaticKallsymsFd` 等；init.rc 的 late-init 链新增 `load-bpf-programs` / `bpf-progs-loaded`。
-
 
 先记住一句话 init 是 Android 用户空间的 **PID 1**，它把同一个二进制 `/system/bin/init` 用 `execv` 连续启动了三次（无参 / `selinux_setup` / `second_stage`），依次完成「挂载 → 装载 SELinux → 解析 rc」，最后进入一个永不退出的 `epoll` 循环，靠 Action 队列把所有守护进程（包括 zygote）拉起来，并终身负责它们的重启与属性服务。
 
-## 00全链路鸟瞰
+## 00 全链路鸟瞰
 
 整个启动过程可以拆成 **内核交接 → 三个阶段自我重生 → rc 脚本驱动 → 常驻守护** 四段。关键是理解 **exec 只换进程映像、不换 PID**：从内核 fork 出 1 号进程开始，到解析 rc、拉起 zygote、再到设备关机，一直是同一个 PID 1。
 
@@ -30,32 +30,27 @@ Linux 内核kernel_init()① FirstStageMainramdisk /init · 挂载② SetupSelin
 图 0 · init 的三阶段与交接关系（绿色粗箭头 = exec 重生，蓝色箭头 = 创建子进程）
 
 | 阶段              | 入口 / 参数                                       | 核心职责                                                           | 结束时状态                         |
-
 |-----------------|-----------------------------------------------|----------------------------------------------------------------|-------------------------------|
 | 内核交接            | `kernel_init()` → `run_init_process("/init")` | 创建 1 号进程，执行 ramdisk 里的 `/init`                                 | 用户空间开始，此时还没有 /system          |
 | ① First stage   | `FirstStageMain(argc, argv)`                  | mount `/dev /proc /sys`、early mount 分区（fstab/DT）、切根            | `/system/bin/init` 可用         |
 | ② SELinux setup | `SetupSelinux(argv)`                          | 读取/编译 sepolicy、装载进内核、设 enforcing、restorecon `/system/bin/init` | 下一次 exec 自动进入 `u:r:init:s0` 域 |
 | ③ Second stage  | `SecondStageMain(argc, argv)`                 | 属性系统、signalfd、epoll、property service、解析所有 .rc、排队 trigger、主循环   | 常驻，直到关机                       |
 
-
 配套阅读：[Zygote 启动链路源码走读](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/02-zygote-systemserver-study-notes.html)（本文的终点正是它的起点）、[Linux 进程创建与 fork 详解](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/linux-fork-process-creation.html)（`fork + execv` 的内核语义）、[Android Framework 主教程](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/android-framework-tutorial.html)。
 
-
-## 01内核侧：`/init` 从哪来
+## 01 内核侧：`/init` 从哪来
 
 Linux 内核完成 `start_kernel()` 后，`rest_init()` 用 `kernel_clone()` 起 `kernel_init` 线程（这就是后来的 PID 1），并起 `kthreadd`（PID 2）。`kernel_init_freeable()` 里完成设备初始化、驱动 probe、挂载 rootfs；然后 `kernel_init()` 按顺序尝试若干用户态程序，Android 的关键在于第一个：**ramdisk 中的 `/init`** 。
 
-
 kernel/common/init/main.c（Linux 主线，AOSP common kernel 结构相同）
 
-```
+```cpp
 // rest_init(): 用 kernel_clone 起 kernel_init，即 1 号进程
 struct kernel_clone_args init_args = {
     .flags = (CLONE_VM | CLONE_UNTRACED),
     .fn = kernel_init,  .fn_arg = NULL,
 };
 pid = kernel_clone(&init_args);
-
 
 static int __ref kernel_init(void *unused) {
     kernel_init_freeable();        // do_basic_setup() / 驱动初始化 / 准备 ramdisk
@@ -82,17 +77,16 @@ static int __ref kernel_init(void *unused) {
 
 ```
 
-两个容易混淆的点 ① `run_init_process()` 内部走 `kernel_execve`，**成功就不返回**，所以「kernel_init 继续执行后面的 fallback」等价于「/init 不存在或 exec 失败」。  
+两个容易混淆的点 ① `run_init_process()` 内部走 `kernel_execve`，**成功就不返回**，所以「kernel_init 继续执行后面的 fallback」等价于「/init 不存在或 exec 失败」。
 ② Android 的 `/init` 来自 **boot.img 里的 ramdisk**（通用 ramdisk + vendor ramdisk），是个静态链接的 C++ 可执行；而 `/system/bin/init` 在 system 分区，一阶段必须先把它挂出来，才有后面两次 exec。
 
-
-## 02`main.cpp`：一个二进制、四张脸
+## 02 `main.cpp`：一个二进制、四张脸
 
 整个 `system/core/init` 被编成**一个**可执行文件，通过 `argv[0]` 的 basename 和 `argv[1]` 分派到完全不同的入口。这解释了为什么 `ps` 里看不到多个 init 二进制，也解释了 `/system/bin/ueventd` 其实只是 init 的一个符号链接。
 
 system/core/init/main.cpp
 
-```
+```cpp
 int main(int argc, char** argv) {
     setpriority(PRIO_PROCESS, 0, -20);       // 启动期间提优先级，主循环前恢复为 0
 
@@ -119,7 +113,6 @@ int main(int argc, char** argv) {
 
 | argv[0] / argv[1]                | 入口                | 身份                                   |
 |----------------------------------|-------------------|--------------------------------------|
-
 | `/init`（无参数）                     | `FirstStageMain`  | ramdisk 中的第一阶段，运行在 kernel domain     |
 | `/system/bin/init selinux_setup` | `SetupSelinux`    | 装载 SELinux 策略，随后 exec 切到 init domain |
 | `/system/bin/init second_stage`  | `SecondStageMain` | 正式的 PID 1 守护进程                       |
@@ -127,7 +120,6 @@ int main(int argc, char** argv) {
 | `... subcontext`                 | `SubcontextMain`  | vendor 分区 .rc 命令的执行沙箱（子进程）           |
 
 版本差异提醒 网上大量笔记写的是 `init.cpp` 里的 `property_init()` / `selinux_initialize()` / 「init 分两阶段」，那是 Android 7~9 时代的老代码。AOSP 10 之后把挂载拆到 `first_stage_init.cpp`、SELinux 独立成 `SetupSelinux()`，并用 `main.cpp` 统一分派——这套「一个二进制、四张脸」的骨架直到 main 分支（2026-11）依然没变，变的是各阶段内部的细节：一阶段加了内核模块加载与休眠恢复，SELinux 阶段拆出 Microdroid 路径并新增 `SetupOverlays()`，二阶段属性服务拆成双线程。看源码一定要先确认分支。
-
 
 ### 时序图①：PID 1 的三次 exec 重生
 
@@ -137,15 +129,14 @@ Linux 内核kernel_init / PID 0/init（ramdisk）FirstStageMain/system/bin/initS
 
 图 1 · 三次 exec 重生时序（绿色粗箭头是 execv，紫色回环是本阶段内部调用）
 
-
-## 03FirstStageMain：最小根文件系统
+## 03 FirstStageMain：最小根文件系统
 
 此时整个系统只有 ramdisk，连 `/system` 都还没挂。第一阶段的目标只有一个：**造出能让 `/system/bin/init` 跑起来的最小环境**。源码 `system/core/init/README.md` 的原话是："First stage init is responsible for setting up the bare minimum requirements to load the rest of the system."
 
 system/core/init/first_stage_init.
 cpp（节选、有删减）
 
-```
+```cpp
 int FirstStageMain(int argc, char** argv) {
     if (REBOOT_BOOTLOADER_ON_PANIC) { InstallRebootSignalHandlers(); }
 
@@ -171,7 +162,6 @@ int FirstStageMain(int argc, char** argv) {
     InitKernelLogging(argv);       // 日志写 /dev/kmsg（此时没有 logd）
     if (!errors.empty()) { ...; LOG(FATAL) << "Init encountered errors starting first stage"; }
 
-
     // ② 加载内核模块（可按 bootconfig 并行）、休眠恢复——Android 12 后挪进一阶段
     LoadKernelModules(boot_mode, want_console, want_parallel, module_count);
     MaybeResumeFromHibernation(bootconfig);
@@ -190,7 +180,6 @@ int FirstStageMain(int argc, char** argv) {
         mount("/first_stage_ramdisk", "/first_stage_ramdisk", nullptr, MS_BIND, nullptr);
         SwitchRoot("/first_stage_ramdisk");   // 部分设备需要切根
     }
-
 
     // ④ 重生为第二阶段；execv 前把 stdout/stderr 也 dup2 到 /dev/kmsg
     const char* path = "/system/bin/init";
@@ -213,12 +202,11 @@ int FirstStageMain(int argc, char** argv) {
 | `/debug_ramdisk`、`/second_stage_resources` | tmpfs        | 放二阶段所需资源与 `prop.default`，用完由第二阶段卸载                         |
 | `/system` / `/vendor` / `/product` ...     | fstab / DT   | 由 `DoFirstStageMount()` 完成，SELinux 策略与各分区 rc 都依赖它          |
 
-
 ### DoFirstStageMount：先有分区，再有策略
 
 system/core/init/first_stage_mount.cpp（精简调用链）
 
-```
+```cpp
 // FirstStageMain 里：auto fsm = CreateFirstStageMount(cmdline);
 if (IsRecoveryMode()) { /* 跳过挂载 */ }
 fsm->DoCreateDevices();          // 冷启动建块设备节点 / dm-verity（可与挂载解耦，支持失败控制台）
@@ -228,14 +216,13 @@ fsm->DoFirstStageMount();        // InitDevices() → MountPartitions()
 
 注意顺序上的"鸡蛋问题"：SELinux 策略文件在 `/system/etc/selinux` 和 `/vendor/etc/selinux`，所以**必须先挂分区才能加载策略**；而挂载又要靠 `/sys/fs/selinux` 之外的内核能力完成。这就是内核官方 README 把流程拆成三阶段的根本原因。
 
-
-## 04SetupSelinux：装载策略并切域
+## 04 SetupSelinux：装载策略并切域
 
 这一阶段活在 `system/core/init/selinux.cpp`，文件头注释就把目的写清楚了：启动时**系统里还没有 sepolicy，init 运行在 kernel domain**；init 从文件系统读策略、restorecon 自己，然后 `exec()` 自己，从而以正确的 `u:r:init:s0` 域重新运行。
 
 system/core/init/selinux.cpp（SetupSelinux，节选）
 
-```
+```cpp
 int SetupSelinux(char** argv) {
     SetStdioToDevNull(argv);
     InitKernelLogging(argv);
@@ -277,8 +264,7 @@ int SetupSelinux(char** argv) {
 
 另外 `SelinuxRestoreContext()` 在第三阶段还会被调用一次，把 `/dev`、`/dev/socket`、`/dev/__properties__`、`/apex` 等目录的 label 补齐——因为一阶段创建这些文件时系统还没有标签概念。
 
-
-## 05SecondStageMain：初始化全家桶
+## 05 SecondStageMain：初始化全家桶
 
 这是最重的一段，位于 `system/core/init/init.cpp`。按职责可切成 5 组：**进程自身环境 → 属性系统 → 内核对象（epoll/signalfd）→ 属性服务 → rc 解析与 trigger 排队 → 主循环**。下面先看时序，再看源码。
 
@@ -289,12 +275,11 @@ rc) + 递归 import13ParseConfigDir(/system/etc/init, /vendor/etc/init, ...)14Ac
 
 图 2 · SecondStageMain 初始化时序（属性服务在独立线程，rc 命令始终在主线程）
 
-
 ### 关键源码片段
 
 system/core/init/property_service.cpp · PropertyInit()
 
-```
+```cpp
 void PropertyInit() {
     selinux_callback cb;
     cb.func_audit = PropertyAuditCallback;
@@ -316,7 +301,7 @@ void PropertyInit() {
 
 system/core/init/property_service.cpp · 属性加载顺序与服务启动
 
-```
+```cpp
 // PropertyLoadBootDefaults()：越"产品相关"的分区优先级越高，顺序不能乱
 load_properties_from_file("/system/build.prop", ...);
 load_properties_from_partition("system_ext", ...);
@@ -346,7 +331,7 @@ void StartPropertyService(int* epoll_socket) {
 
 system/core/init/init.cpp · 内核对象与主循环起点
 
-```
+```cpp
 static void InstallSignalFdHandler(Epoll* epoll) {
     const struct sigaction act { .sa_handler = SIG_DFL, .sa_flags = SA_NOCLDSTOP };
     sigaction(SIGCHLD, &act, nullptr);
@@ -402,7 +387,7 @@ init 自己不写死任何服务的启动顺序，全部交给 `.rc`。`LoadBoot
 
 system/core/init/init.cpp · LoadBootScripts() / CreateParser()
 
-```
+```cpp
 Parser CreateParser(ActionManager& am, ServiceList& sl) {
     Parser parser;
     parser.AddSectionParser("service", std::make_unique<ServiceParser>(...));
@@ -410,7 +395,6 @@ Parser CreateParser(ActionManager& am, ServiceList& sl) {
     parser.AddSectionParser("import",  std::make_unique<ImportParser>(&parser));
     return parser;
 }
-
 
 static void LoadBootScripts(ActionManager& am, ServiceList& sl) {
     Parser parser = CreateParser(am, sl);
@@ -431,7 +415,7 @@ static void LoadBootScripts(ActionManager& am, ServiceList& sl) {
 
 system/core/init/parser.cpp · ParseData() 状态机（节选）
 
-```
+```cpp
 void Parser::ParseData(const std::string& filename, std::string* data) {
     // 按 next_token() 逐行切词：T_TEXT 累积参数，T_NEWLINE 结束一行，T_EOF 收尾
     for (;;) {
@@ -469,7 +453,7 @@ void Parser::ParseData(const std::string& filename, std::string* data) {
 system/core/init/builtins.
 cpp · 命令 → 函数映射（部分）
 
-```
+```cpp
 {"class_start",      {1, 1,    {false, do_class_start}}},
 {"start",            {1, 1,    {false, do_start}}},
 {"trigger",          {1, 1,    {false, do_trigger}}},
@@ -492,14 +476,13 @@ static Result<void> do_start(const BuiltinArguments& args) {
 
 映射表第二列里的 `true/false` 是「该命令是否必须在 subcontext 中执行」——vendor 分区的 rc 里若有 `mkdir`、`write` 这类命令，init 会通过 `SubcontextMain` 子进程代跑，避免 vendor 代码拿到 init 的全部权限。
 
-
-## 07Trigger 排队与执行
+## 07 Trigger 排队与执行
 
 **最容易误解的一点**：`trigger late-init` 不会立刻执行 late-init 的所有命令，`QueueEventTrigger()` 只是往 `event_queue_` 里压一个事件。真正的执行发生在主循环里，每次只推进一步。
 
 system/core/init/action_manager.cpp
 
-```
+```cpp
 void ActionManager::QueueEventTrigger(const std::string& trigger) {
     auto lock = std::lock_guard{event_queue_lock_};
     event_queue_.emplace(trigger);
@@ -513,7 +496,6 @@ void ActionManager::QueueBuiltinAction(BuiltinFunction func, name) {
     event_queue_.emplace(action.get());
     actions_.emplace_back(std::move(action));
 }
-
 
 void ActionManager::ExecuteOneCommand() {
     // ① 事件队列 → 当前执行队列：遍历所有 Action，CheckEvent() 命中的入队
@@ -540,7 +522,7 @@ void ActionManager::ExecuteOneCommand() {
 
 system/core/rootdir/init.rc
 
-```
+```text
 import /init.environ.rc
 import /system/etc/init/hw/init.usb.rc
 import /init.${ro.hardware}.rc
@@ -598,9 +580,8 @@ on nonencrypted
 
 early-init*→*init*→*late-init*→*early-fs*→*fs*→*post-fs*→*late-fs*→*post-fs-data*→*load-bpf-programs*→*bpf-progs-loaded*→*zygote-start*→*firmware_mounts_complete*→*early-boot*→*boot
 
-两个常被背错的细节 ① `class_start main` 并不在 `on boot` 里，而在 `on nonencrypted`；加密设备要等 `vold.decrypt=trigger_restart_framework` 之后才 `class_start main`。  
+两个常被背错的细节 ① `class_start main` 并不在 `on boot` 里，而在 `on nonencrypted`；加密设备要等 `vold.decrypt=trigger_restart_framework` 之后才 `class_start main`。
 ② 顺序由「文件解析顺序 + 文件内先后顺序」决定（`README.md`：Actions are executed in the order that they are parsed），而不是 trigger 名字的字典序；`/system/etc/init/hw/init.rc` 里的 `post-fs-data` 永远先于 vendor 的同名 action。
-
 
 ### 时序图③：从 trigger 排队到服务进程启动
 
@@ -609,14 +590,13 @@ main() 开始
 
 图 3 · trigger → action → service → 子进程的完整时序
 
-## 08Service::Start：`fork` + `execv` 的落地点
+## 08 Service::Start：`fork` + `execv` 的落地点
 
 所有 `start` / `class_start` / `ctl.start` / `restart` 最终都汇到 `Service::Start()`。它是 Android 用户空间最典型的 `fork + exec` 现场：父进程继续做 PID 1，子进程设置好 uid/gid/capabilities/SELinux label 后变成目标守护进程。
 
 system/core/init/service.cpp（节选，删减了命名空间、cgroup 与 LMKD 部分）
 
-
-```
+```cpp
 Result<void> Service::Start() {
     if (flags_ & SVC_RUNNING) { ... return {}; }       // 已运行直接返回
 
@@ -652,7 +632,7 @@ tor : descriptors) descriptor.Publish();   // 创建 /dev/socket/xxx
 
 system/core/rootdir/init.zygote64.rc（init.zygote64_32.rc 现在 import 它，并补一个 32 位 zygote_secondary）
 
-```
+```text
 service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote \
         --start-system-server --socket-name=zygote
     class main
@@ -683,14 +663,13 @@ service zygote_secondary /system/bin/app_process32 ... --enable-lazy-preload
 
 链路闭环 `on late-init → trigger zygote-start → start zygote → Service::Start() → fork+execv(app_process64)`，然后进入 `ZygoteInit.main()` → 预加载 → `forkSystemServer()` → `SystemServer.run()`。本文终点即 [Zygote 笔记](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/02-zygote-systemserver-study-notes.html) 的起点；`onrestart` 也解释了为什么 zygote 崩溃时一串 native 服务要一起重启。
 
-
-## 09常驻主循环与守护职责
+## 09 常驻主循环与守护职责
 
 启动完成后 init 并不退出，它变成整个系统的**事件中枢**：`epoll.Wait()` 上挂着 signalfd（SIGCHLD）、eventfd（属性变化）、property socket（属性线程）、keychord、mount 事件等。主循环每一轮做四件事：处理关机请求 → 执行一条 rc 命令 → 处理服务重启定时 → epoll 等待并响应事件。
 
 system/core/init/init.cpp · SecondStageMain() 的 while(true)
 
-```
+```cpp
 while (true) {
     // far_future = boot_clock::max()；next_action_time 决定本轮睡多久
     auto next_action_time = boot_clock::time_point::max();
@@ -706,7 +685,6 @@ while (true) {
         auto next = HandleProcessActions();               // 服务超时 / SVC_RESTARTING 到期重启
         if (next) next_action_time = min(next_action_time, *next);
     }
-
 
     std::optional<std::chrono::milliseconds> epoll_timeout;
     if (next_action_time != far_future) epoll_timeout = ceil(next_action_time - now);
@@ -726,15 +704,13 @@ while (true) {
 
 | 事件源         | 回调链                                                                                                                        | 结果                                                             |
 |-------------|----------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------|
-
 | 子进程退出       | `signalfd(SIGCHLD)` → `HandleSignalFd()` → `ReapAnyOutstandingChildren()` → `ReapOneProcess()` → `Service::Reap(siginfo)`  | 杀进程组、执行 `onrestart`、置 `SVC_RESTARTING`、`init.svc.*=restarting` |
 | 设置属性        | 属性线程 `HandlePropertySet()` → `PropertySet()` → `PropertyChanged()` → `QueuePropertyChange()` + `WakeMainInitThread()`      | 唤醒主循环，执行 `on property:xxx=yyy` 动作                              |
 | `ctl.start` | `SendControlMessage()` → `QueueControlMessage()` → 主循环 `HandleControlMessages()` → `DoControlStart()` → `Service::Start()` | 启动/停止/重启指定服务，并给请求方回 `PROP_SUCCESS`                             |
 
-
 system/core/init/sigchld_handler.cpp / init.cpp（片段）
 
-```
+```cpp
 static pid_t ReapOneProcess() {
     waitid(P_ALL, 0, &siginfo, WEXITED | WNOHANG | WNOWAIT);  // 先看不收
     auto reaper = make_scope_guard([pid] { waitpid(pid, nullptr, WNOHANG); });  // 离开时真正回收
@@ -757,20 +733,17 @@ static void HandleControlMessages() {
 
 init 挂了会怎样？ PID 1 在 Linux 里具有特殊地位：它退出会直接触发内核 panic（`find_child_reaper` 里的 panic），设备重启。`Reap()` 里对 `critical` 服务还有专门保护：连续崩溃 4 次（`++crash_count_ > 4`）就 `LOG(FATAL)` 触发重启到指定 target，zygote 的 rc 里就配了 `critical ... target=zygote-fatal`。
 
-
 ### 时序图④：运行期的四类消息时序
 
 外部进程adb / system_server属性服务线程property_serviceinit 主循环epoll.Wait()Service / AMStart / Reap / Actions子进程（服务）被守护对象01setprop ctl.start foo / sys.foo=102HandlePropertySet() → QueueControlMessage() + eventfd03epoll.Wait() 返回 → ReapAnyOutstandingChildren()04HandleControlMessages() → DoControlStart() → Start()05fork + execv（foo 启动）06PropertyChanged() → QueuePropertyChange(name, value)07ExecuteOneCommand() → on property:xxx=yyy08进程退出 → SIGCHLD → signalfd 可读09HandleSignalFd() → Service::Reap() → SVC_RESTARTING10HandleProcessActions() 到期 → s->Start() 重启11critical 连崩 4 次 → LOG(FATAL) 触发重启init 永不退出：epoll 的超时时间由「最近一次服务重启时间」决定队列非空 → timeout=0ms 立即再跑一轮；空闲 → 无限等待，直到事件把它叫醒
 
 图 4 · 运行期消息时序：属性、控制消息、SIGCHLD 与自动重启
 
-
-## 10面试高频问答
+## 10 面试高频问答
 
 Q1　为什么 init 要 exec 自己三次，不能直接在一个函数里做完？
 
 因为存在**依赖顺序 + 安全域切换**两个硬约束：① ramdisk 里的 `/init` 是静态链接的最小程序，此时 `/system` 还没挂，而 SELinux 策略与各分区 rc 都在 system/vendor 里；② SELinux 域转换只在 `execve` 时生效，装完策略必须重新 exec 才能让 PID 1 从 kernel domain 进入 `u:r:init:s0`。三次 exec 换来的是「同一 PID 1 逐步获得越来越多的能力」，同时对 system-only OTA 友好（ramdisk 里的旧 init 只需把 system 挂起来，后续逻辑都来自新的 system 分区）。
-
 
 Q2　init 的 PID 为什么一直是 1？三次 exec 会不会变成三个进程？
 
@@ -784,7 +757,6 @@ Q4　属性服务为什么放在独立线程？`eventfd` 起了什么作用？
 
 老实现把属性变更通过阻塞 socket 传给主线程，socket 容易被填满造成死锁。新实现在属性线程里直接持锁完成 `PropertySet()`，只用一个 `eventfd`（`InstallInitNotifier`）通知主线程「该跑 action 了」；事件可合并，不需传内容。main 分支上属性监听进一步拆成两条线程、两个 socket（`property_service_for_system` 0660 给 system 进程专用，`property_service` 0666 给普通进程），互不抢锁；`persist.` 属性的落盘还可交给 `PersistWriteThread` 异步。`PropertyChanged()` 同时做三件事：`sys.powerctl` 特判、`QueuePropertyChange()` 入队、`prop_waiter_state.CheckAndResetWait()` 解除 `wait_for_prop` 阻塞。
 
-
 Q5　zygote 到底由谁、在什么时候启动？和 init 的分工是什么？
 
 init 解析 `import /system/etc/init/hw/init.${ro.zygote}.rc` 得到 `service zygote` 定义；`on late-init` 里 `trigger zygote-start`，在 `on zygote-start`（按加密状态分三个 action）里 `start zygote` → `Service::Start()` → `fork + execv(app_process64)`。分工：**init 管 native 服务、属性、文件系统、SELinux 与进程守护；zygote 管 Java 世界的孵化**。zygote 崩溃时 init 通过 SIGCHLD 感知，执行 rc 里的 `onrestart` 重启一批服务，必要时 `critical` 触发整机重启。
@@ -792,7 +764,6 @@ init 解析 `import /system/etc/init/hw/init.${ro.zygote}.rc` 得到 `service zy
 Q6　`start` 与 `class_start`、`ctl.start` 有什么区别？
 
 `start <name>`：`do_start` → `FindService(name)` → `Start()`；`class_start <class>`：遍历 ServiceList，对 `classnames` 命中的服务调 `StartIfNotDisabled()`（跳过 `disabled`）；`ctl.start`：任何进程通过 property socket 发控制消息，经属性线程 → `QueueControlMessage()` → 主循环 `HandleControlMessages()` → `DoControlStart()` → 同一个 `Start()`，并回一个应答码。三条路殊途同归。
-
 
 Q7　服务异常退出后 init 怎么知道，又怎么重启？
 
@@ -802,18 +773,16 @@ Q8　为什么要 `wait_for_coldboot_done_action`？
 
 `early-init` 里刚 `start ueventd`，此时 `/dev` 下的设备节点还没建全，后续 action（如需要块设备、binderfs 的命令）不能马上跑。`PropWaiterState::StartWaiting(kColdBootDoneProp, "true")` 让主循环暂停 `ExecuteOneCommand()`；ueventd 冷启动完成后 setprop，`CheckAndResetWait()` 唤醒主线程并把等待耗时写进 `ro.boottime.init.cold_boot_wait`。
 
-
-## 11调试与源码索引
+## 11 调试与源码索引
 
 ### 常用调试手段
 
 | 目的             | 命令 / 位置                                                                                                                 |
 |----------------|-------------------------------------------------------------------------------------------------------------------------|
-| 确认 PID 1 与命令行  | `adb shell ps -A | grep init`；`adb shell cat /proc/1/cmdline`（second_stage 时为 `/system/bin/init second_stage`）          |
+| 确认 PID 1 与命令行  | `adb shell ps -A \| grep init`；`adb shell cat /proc/1/cmdline`（second_stage 时为 `/system/bin/init second_stage`）          |
 | 看内核阶段日志        | `adb shell dmesg` / `cat /dev/kmsg`，过滤 `init`、`selinux`、`avc:`；前三阶段没有 logd，日志只在 kmsg                                    |
-| 看服务运行状态        | `adb shell getprop | grep init.svc`；例如 `init.svc.zygote=running`，重启中为 `restarting`                                      |
+| 看服务运行状态        | `adb shell getprop \| grep init.svc`；例如 `init.svc.zygote=running`，重启中为 `restarting`                                      |
 | 手动控制服务         | `adb shell setprop ctl.start <name>` / `ctl.stop` / `ctl.restart`（对应 `HandleControlMessages()`）                         |
-
 | 验证 trigger 与耗时 | `getprop ro.boottime.*`、`ro.boottime.init.cold_boot_wait`、`bootstat` / bootchart                                        |
 | SELinux 问题     | `adb shell getenforce`；`androidboot.selinux=permissive` 临时验证；看 `avc: denied` 是否出在 restorecon 之前                         |
 | 确认 rc 实际内容     | `adb shell cat /system/etc/init/hw/init.rc`；`ls /vendor/etc/init /product/etc/init`；改 rc 后需重打包镜像（SELinux 会校验文件 context） |
@@ -822,43 +791,35 @@ Q8　为什么要 `wait_for_coldboot_done_action`？
 
 | 文件                                                                         | 本文用到的关键符号                                                                                                                 |
 |----------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
-
 | `system/core/init/main.cpp`                                                | `main()` 四路分派                                                                                                             |
 | `system/core/init/first_stage_init.cpp`                                    | `FirstStageMain()`、CHECKCALL mount 序列、`SwitchRoot()`                                                                      |
-| `system/core/init/first_stage_mount.
-cpp`                                   | `DoFirstStageMount()`、`ReadFirstStageFstab()`、VBootV1/V2、`MountPartitions()`                                              |
+| `system/core/init/first_stage_mount.cpp`                                   | `DoFirstStageMount()`、`ReadFirstStageFstab()`、VBootV1/V2、`MountPartitions()`                                              |
 | `system/core/init/selinux.cpp`                                             | `SetupSelinux()`、`ReadPolicy()`、`LoadSelinuxPolicy()`、`SelinuxSetEnforcement()`、`SelinuxRestoreContext()`                 |
 | `system/core/init/init.cpp`                                                | `SecondStageMain()`、`LoadBootScripts()`、`InstallSignalFdHandler()`、`HandleControlMessages()`、`HandleProcessActions()`、主循环 |
 | `system/core/init/property_service.cpp`                                    | `PropertyInit()`、`ProcessKernelCmdline()`、`PropertyLoadBootDefaults()`、`StartPropertyService()`、`HandlePropertySet()`     |
-
 | `system/core/init/parser.cpp` / `action_parser.cpp` / `service_parser.cpp` | `ParseData()`、`ParseConfig()`、`ParseSection()`                                                                            |
 | `system/core/init/action_manager.cpp` / `action.cpp`                       | `QueueEventTrigger()`、`ExecuteOneCommand()`、`CheckEvent()`                                                                |
 | `system/core/init/service.cpp` / `service_list.cpp`                        | `Service::Start()`、`Service::Reap()`、`NotifyStateChange()`                                                                |
-
 | `system/core/init/builtins.cpp`                                            | `GetBuiltinFunctionMap()`、`do_start` / `do_class_start` / `do_trigger`                                                    |
 | `system/core/init/sigchld_handler.cpp`                                     | `ReapAnyOutstandingChildren()`、`ReapOneProcess()`                                                                         |
 | `system/core/init/subcontext.cpp` / `ueventd.cpp`                          | `SubcontextMain()`、`ueventd_main()`                                                                                       |
 | `system/core/rootdir/init.rc` / `init.zygote64_32.rc`                      | early-init / init / late-init / boot、`service zygote`                                                                     |
 | `system/core/init/README.md`                                               | 官方对三阶段、rc 语法、trigger 排序规则的说明（本文多处引用）                                                                                      |
 
-
-## 12一页速查
+## 12 一页速查
 
 | 问题         | 答案（一句话）                                                                                                                                                                               |
 |------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-
 | 入口         | 内核 `kernel_init()` → `run_init_process("/init")` → `main.cpp:main()`                                                                                                                  |
 | 三阶段参数      | `""` → `selinux_setup` → `second_stage`，都是同一个 PID 1                                                                                                                                   |
 | 一阶段产物      | `/dev /proc /sys /sys/fs/selinux` + /system 等 early mount 分区；内核模块加载、休眠恢复也在这段完成                                                                                                        |
 | 二阶段产物      | sepolicy 装载 + enforcing + `/system/bin/init` 打标，为切域做准备（有 overlay 时先绕道 overlay_remounter）                                                                                              |
 | 三阶段初始化     | `PropertyInit` → `SelinuxRestoreContext` → `Epoll`(SetFirstCallback 收尸) → `signalfd` → `eventfd` → `StartPropertyService`(双线程) → `LoadBootScripts` → 排 trigger                        |
-
 | rc 解析顺序    | `ro.boot.init_rc`（若设置）否则 `init.rc` → `/system/etc/init` → `system_ext` → `vendor` → `odm` → `product`                                                                                 |
 | trigger 主链 | early-init → init → late-init → early-fs → fs → post-fs → late-fs → post-fs-data → load-bpf-programs → bpf-progs-loaded → zygote-start → firmware_mounts_complete → early-boot → boot |
 | 服务启动       | `start/class_start/ctl.start` → `Service::Start()` → `fork()` → 子 `execv()`，父记 pid + `init.svc.*`                                                                                     |
 | 常驻职责       | `epoll.Wait()` + `ExecuteOneCommand()` + SIGCHLD 收尸 + 服务重启 + 属性/控制消息 + `sys.powerctl` 关机                                                                                              |
 | 交给下一棒      | `on zygote-start → start zygote` → `app_process64` → `ZygoteInit.main()` → `SystemServer.run()`                                                                                       |
-
 
 走读结论 init 的代码看着像「一堆初始化函数调用」，其实是一条很清晰的**能力递增链**：内核只给它一个 PID 和 ramdisk → 它挂出文件系统 → 用文件系统里的策略给自己换上安全域 → 再解析文件系统里的脚本，把整个用户空间按声明式顺序构建出来 → 最后退化成一个事件循环，终身守护这些进程。读懂这条链，再看 `init.rc`、属性、SELinux、Zygote 就不再是零散知识点了。
 {% endraw %}

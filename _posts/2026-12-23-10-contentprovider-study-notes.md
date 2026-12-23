@@ -9,18 +9,18 @@ tags: [Knowledge, Android, Framework]
 permalink: /kb/framework/10-contentprovider-study-notes/
 ---
 {% raw %}
+
 # ContentProvider：从发布到跨进程访问
 
 attachApplication → AMS.publishContentProviders → ProviderMap　·　ContentResolver.acquireProvider → getContentProviderImpl → query → CursorWindow　·　基于 AOSP `main` 分支（2026-11 快照），代码有删减、行号以实际源码为准
 
-相对旧版本 AOSP 的主要变化（2026-11 main 分支） ① AMS 里的 Provider 逻辑被整体拆到 `ContentProviderHelper`（`AMS.mCpHelper`），`getContentProviderImpl()`、`publishContentProviders()`、`checkContentProviderPermission()` 都在其中——网上旧文章直接在 AMS 里 grep 会扑空。  
-② 客户端等待发布的机制更细了：`ActivityThread.ProviderKey`（auth+userId 维度）持有 `mHolder/mLock`，AMS 发布完成后通过 `IApplicationThread.notifyContentProviderPublishStatus()` 回填并 `notifyAll()`。  
-③ 冷启动统计增强：`FrameworkStatsLog.PROVIDER_ACQUISITION_EVENT_REPORTED` 区分 COLD/WARM 启动、package stopped 状态。  
-④ 进程冻结协同：命中已有进程时 `OomAdjuster.unfreezeTemporarily(proc, UNFREEZE_REASON_GET_PROVIDER)` 先解冻宿主。  
+相对旧版本 AOSP 的主要变化（2026-11 main 分支） ① AMS 里的 Provider 逻辑被整体拆到 `ContentProviderHelper`（`AMS.mCpHelper`），`getContentProviderImpl()`、`publishContentProviders()`、`checkContentProviderPermission()` 都在其中——网上旧文章直接在 AMS 里 grep 会扑空。
+② 客户端等待发布的机制更细了：`ActivityThread.ProviderKey`（auth+userId 维度）持有 `mHolder/mLock`，AMS 发布完成后通过 `IApplicationThread.notifyContentProviderPublishStatus()` 回填并 `notifyAll()`。
+③ 冷启动统计增强：`FrameworkStatsLog.PROVIDER_ACQUISITION_EVENT_REPORTED` 区分 COLD/WARM 启动、package stopped 状态。
+④ 进程冻结协同：命中已有进程时 `OomAdjuster.unfreezeTemporarily(proc, UNFREEZE_REASON_GET_PROVIDER)` 先解冻宿主。
 ⑤ `CursorWindow` 支持 Ravenwood（host 侧测试）重定向，窗口大小改为读取系统配置 `config_cursorWindowSizeSize`。
 
-
-## 00全链路鸟瞰
+## 00 全链路鸟瞰
 
 一句话总纲 ContentProvider 是四大组件中**唯一由"使用方"驱动宿主进程生死**的组件：客户端 `acquireProvider` 时，AMS（实际在 ContentProviderHelper）发现宿主进程不在，就替它 fork 出进程，并让客户端挂起等待 `onCreate()` 完成后 `publishContentProviders()`——之后数据访问走 IContentProvider Binder，行数据走 CursorWindow（ashmem 共享内存，Binder 只传句柄）。
 
@@ -29,22 +29,19 @@ query()acquireProvider(authority)① getContentProvider()getContentProviderImpl(
 
 图 0　全链路鸟瞰：发布（②③）与访问（①④⑤⑥）两条主线交汇于 system_server 的 ProviderMap
 
-
 #### 角色表
 
 | 角色                                         | 所在进程          | 职责                                                                                                     |
 |--------------------------------------------|---------------|--------------------------------------------------------------------------------------------------------|
 | `ContentResolver`                          | 客户端           | 门面 API；`acquireProvider()` 拿 `IContentProvider`，`query()` 发起跨进程调用                                      |
-| `ActivityThread.acquireProvider()`         | 客户端           | 本地缓存（`mProviderMap`）未命中时向 AMS 索要；用 `ProviderKey.
-mLock` 等待发布                                            |
+| `ActivityThread.acquireProvider()`         | 客户端           | 本地缓存（`mProviderMap`）未命中时向 AMS 索要；用 `ProviderKey.mLock` 等待发布                                            |
 | `AMS + ContentProviderHelper`              | system_server | 权限检查、进程存活判定、`startProcessLocked` 拉起宿主、管理等待/超时                                                          |
 | `ProviderMap / ContentProviderRecord`      | system_server | 以 authority / ComponentName 为 key 记录已发布 Provider；`ContentProviderRecord` 持有 `IContentProvider` 代理与连接计数 |
 | `ActivityThread.installContentProviders()` | 宿主            | 反射实例化 Provider、`attachInfo → onCreate()`，然后回调 `publishContentProviders()`                              |
 | `IContentProvider`                         | Binder 接口     | query/insert/update/delete/call 的跨进程通道                                                                 |
 | `CursorWindow`                             | 两端            | ashmem 匿名共享内存中的行数据窗口，Parcel 只传 `mStartPos` + 内存句柄                                                      |
 
-
-## 01发布线：宿主进程启动与 Provider 发布
+## 01 发布线：宿主进程启动与 Provider 发布
 
 ### 1.1 attachApplication 时一次性"配发"
 
@@ -52,7 +49,7 @@ mLock` 等待发布                                            |
 
 services/core/java/com/android/server/am/ContentProviderHelper.java — generateApplicationProvidersLocked()
 
-```
+```java
 List<ProviderInfo> generateApplicationProvidersLocked(ProcessRecord app) {
     final List<ProviderInfo> providers;
     try {
@@ -61,8 +58,10 @@ List<ProviderInfo> generateApplicationProvidersLocked(ProcessRecord app) {
                 .queryContentProviders(app.processName, app.uid,
                         // 带 GET_URI_PERMISSION_PATTERNS：连 path 权限 pattern 一起拿
                         ActivityManagerService.STOCK_PM_FLAGS
+
                             | PackageManager.GET_URI_PERMISSION_PATTERNS
                             | PackageManager.MATCH_DIRECT_BOOT_AUTO,
+
                         /*metaDataKey=*/ null).getList();
     } catch (RemoteException ex) { return null; }
     // 注意：这里只是把 ProviderInfo 发过去，Provider 对象本身由宿主进程自己 new
@@ -74,7 +73,7 @@ List<ProviderInfo> generateApplicationProvidersLocked(ProcessRecord app) {
 
 core/java/android/app/ActivityThread.java — handleBindApplication()
 
-```
+```java
 // don't bring up providers in restricted mode; they may depend on the
 // app's custom Application class
 if (!data.restrictedBackupMode) {
@@ -91,7 +90,7 @@ if (!data.restrictedBackupMode) {
 
 core/java/android/app/ActivityThread.java — installContentProviders()
 
-```
+```java
 private void installContentProviders(Context context, List<ProviderInfo> providers) {
     final ArrayList<ContentProviderHolder> results = new ArrayList<>();
     for (ProviderInfo cpi : providers) {
@@ -111,7 +110,7 @@ private void installContentProviders(Context context, List<ProviderInfo> provide
 
 core/java/android/app/ActivityThread.java — installProvider()（节选）
 
-```
+```java
 final ClassLoader cl = c.getClassLoader();
 LoadedApk packageInfo = peekPackageInfo(ai.packageName, true);
 if (packageInfo == null) {
@@ -128,7 +127,7 @@ onCreate() 跑在哪个线程？ `installContentProviders` 在 `handleBindApplic
 
 core/java/android/content/ContentProvider.java — attachInfo()
 
-```
+```java
 private void attachInfo(Context context, ProviderInfo info, boolean testing) {
     mNoPerms = testing;
     mCallingAttributionSource = new ThreadLocal<>();
@@ -148,12 +147,11 @@ ce gives */
 }
 ```
 
-
 ### 1.3 publishContentProviders：AMS 侧登记 + 解除等待
 
 services/core/java/com/android/server/am/ContentProviderHelper.java — publishContentProviders()（节选）
 
-```
+```java
 synchronized (mService) {
     final ProcessRecord r = mService.getRecordForAppLOSP(caller);
     for (ContentProviderHolder src : providers) {
@@ -184,14 +182,12 @@ synchronized (mService) {
 
 pending 的客户端是怎么被释放的？ 有两条唤醒通路：① system_server 内部同步等待者（如 shell 通过 `getContentProviderExternal`）等在 `cpr.wait()` 上，被 `dst.notifyAll()` 直接唤醒；② 各客户端进程里 `ActivityThread.acquireProvider` 等在 `ProviderKey.mLock` 上，由 `onProviderPublishStatusLocked → IApplicationThread.notifyContentProviderPublishStatus()` 这个 Binder 回调跨进程唤醒。
 
-
 时序图①　发布线：attachApplication → install → publishsystem_server (AMS)Zygote宿主进程等待的客户端attachApplication(appThread)generateApplicationProvidersLocked()PMS.queryContentProviders(processName, uid)bindApplication(providers 列表)handleBindApplication → installContentProvidersinstallProvider：反射实例化 ProviderattachInfo → onCreate()（主线程，同步）publishContentProviders(holders)ProviderMap.putProviderByName/ByClassmLaunchingProviders 移除removeMessages（10s 发布超时 / 20s 等待超时）dst.notifyAll()（唤醒 system_server 内同步等待者）notifyContentProviderPublishStatus(holder, authorities, userId)key.
 mHolder = holderkey.mLock.notifyAll()（ActivityThread 侧）wait 返回，客户端拿到 IContentProvider 并缓存到本地 mProviderMap异常分支：宿主 10s 内未 publishCONTENT_PROVIDER_PUBLISH_TIMEOUT_MSG → processContentProviderPublishTimedOutLocked()→ removeProcessLocked(REASON_INITIALIZATION_FAILURE, "timeout publishing content providers")备注：暖启动场景（进程活着但 Provider 未装）走 scheduleInstallProvider → handleInstallProvider，同样汇入 installContentProviders
 
 图 1　发布时序：attachApplication 配发 → 主线程 onCreate → publish 登记 → 双通路唤醒等待者
 
-
-## 02访问线：acquireProvider 与冷启动等待
+## 02 访问线：acquireProvider 与冷启动等待
 
 ### 2.1 客户端入口：ContentResolver → ActivityThread
 
@@ -199,8 +195,7 @@ mHolder = holderkey.mLock.notifyAll()（ActivityThread 侧）wait 返回，客�
 
 core/java/android/app/ActivityThread.java — acquireProvider()（节选）
 
-
-```
+```java
 public final IContentProvider acquireProvider(
         Context c, String auth, int userId, boolean stable) {
     final IContentProvider provider = acquireExistingProvider(c, auth, userId, stable);
@@ -245,11 +240,11 @@ public final IContentProvider acquireProvider(
 
 services/core/java/com/android/server/am/ContentProviderHelper.java — getContentProviderImpl()（节选）
 
-```
+```java
 synchronized (mService) {
     // ① 已发布：ProviderMap 命中且 cpr.provider != null → 直接 newHolder 返回
     // ② 启动中：记录存在但 provider == null
-   
+
  // ③ 全新：resolveContentProvider 拿 ProviderInfo，新建 ContentProviderRecord
     ...
     // 进程记录判断
@@ -294,12 +289,11 @@ synchronized (mService) {
 
 AMS 不阻塞 App 调用者 注意 `caller != null` 分支：AMS 对普通 App 调用者**立即返回 provider=null 的 holder**，把等待转移到客户端进程的 `key.mLock.wait()`——这样 binder 线程不被占死。只有 shell 等外部调用者（`getContentProviderExternal`）才在 system_server 里同步 `cpr.wait()`（代码中注释："Because of the provider's external client (i.e., SHELL), we'll have to wait right here."）。
 
-
 ### 2.3 两条超时，两种结局
 
 core/java/android/content/ContentResolver.java（常量定义）
 
-```
+```java
 public static final int CONTENT_PROVIDER_PUBLISH_TIMEOUT_MILLIS =
         10 * 1000 * Build.HW_TIMEOUT_MULTIPLIER;
 /* How long we wait for a provider to be published. Should be longer than
@@ -311,10 +305,9 @@ public static final int CONTENT_PROVIDER_READY_TIMEOUT_MILLIS =
 - **10s 发布超时（对宿主）**：`CONTENT_PROVIDER_PUBLISH_TIMEOUT_MSG` → `processContentProviderPublishTimedOutLocked()` → `removeProcessLocked(..., REASON_INITIALIZATION_FAILURE, "timeout publishing content providers")`，宿主进程直接被杀（不是 ANR，是初始化失败处决）。
 - **20s 等待超时（对客户端）**：AMS 的 `WAIT_FOR_CONTENT_PROVIDER_TIMEOUT_MSG` 与客户端 `key.mLock.wait(20s)` 双保险；超时后 `holder = null`，打印 `Failed to find provider info for <auth>`，上层拿到 null / 抛异常。
 
-
 ContentProviderHelper.java — 发布超时处决
 
-```
+```java
 void processContentProviderPublishTimedOutLocked(ProcessRecord app) {
     cleanupAppInLaunchingProvidersLocked(app, true);
     mService.mProcessList.removeProcessLocked(app, false, true,
@@ -330,14 +323,13 @@ mLock.wait(20s)ActivityThread.acquireProvider 内Zygote fork → ActivityThread.
 
 图 2　冷启动访问时序：AMS 立即返回空 holder，等待被转移到客户端进程，发布后 Binder 回调唤醒
 
-
-## 03query 深入：Binder 只传句柄，数据走 CursorWindow
+## 03 query 深入：Binder 只传句柄，数据走 CursorWindow
 
 ### 3.1 ContentResolver.query 的骨架
 
 core/java/android/content/ContentResolver.java — query()（节选）
 
-```
+```java
 public final Cursor query(Uri uri, String[] projection,
         Bundle queryArgs, CancellationSignal cancellationSignal) {
     ...
@@ -367,14 +359,13 @@ public final Cursor query(Uri uri, String[] projection,
 
 query() 是懒执行，但 getCount() 是强制点 跨进程 `query()` 调用返回的只是 Cursor 对象引用；真正执行 SQL、把首批行装进 CursorWindow 发生在 `getCount()`（填充第一块窗口）。这也是"query 返回了但数据是空的/崩了"这类问题要盯 `getCount()` 时刻的原因。
 
-
 ### 3.2 CursorWindow：ashmem 共享内存
 
 Provider 端执行 SQLite 查询时，把行数据写入一块 ashmem 匿名共享内存（默认大小由 `config_cursorWindowSizeSize` 决定，常见为 2MB）。跨进程传递时，Binder 只写窗口元数据并传递共享内存的文件描述符（fd 在内核中 dup 给对端），客户端 `nativeCreateFromParcel` mmap 同一块物理内存——**行数据零拷贝**：
 
 core/java/android/database/CursorWindow.java
 
-```
+```java
 public CursorWindow(String name, @BytesLong long windowSizeBytes) {
     ...
     mStartPos = 0;
@@ -389,7 +380,6 @@ private CursorWindow(Parcel source) {
     mWindowPtr = nativeCreateFromParcel(source); // mmap 对端传来的 ashmem fd
     mName = nativeGetName(mWindowPtr);
 }
-
 
 @Override
 public void writeToParcel(Parcel dest, int flags) {
@@ -412,8 +402,7 @@ public void writeToParcel(Parcel dest, int flags) {
 
 图 3　query 数据流：SQL 在宿主执行，行数据经 ashmem 共享，Binder 只传 fd 与起点偏移
 
-
-## 04权限模型与"单例"辨析
+## 04 权限模型与"单例"辨析
 
 ### 4.1 权限检查链
 
@@ -421,7 +410,7 @@ public void writeToParcel(Parcel dest, int flags) {
 
 ContentProviderHelper.java — getContentProviderImpl 内
 
-```
+```java
 checkTime(startTime, "getContentProviderImpl: before checkContentProviderPermission");
 if ((msg = checkContentProviderPermission(
             cpi, Binder.getCallingPid(), Binder.getCallingUid(), userId, checkUser,
@@ -436,7 +425,7 @@ if ((msg = checkContentProviderPermission(
 
 ContentProviderHelper.java — checkContentProviderUriPermission（节选）
 
-```
+```java
 int checkContentProviderUriPermission(Uri uri, int userId, int callingUid, int modeFlags) {
     ...
     holder = getContentProviderExternalUnchecked(name, null, callingUid,
@@ -460,12 +449,11 @@ int checkContentProviderUriPermission(Uri uri, int userId, int callingUid, int m
 | `grantUriPermission`               | 运行时 / intent `FLAG_GRANT_READ_URI_PERMISSION` | 单个 Uri，带有效期          | system_server GUR 记录 + `checkUriPermission` 验证 |
 | `exported`                         | `<provider>` 属性                               | 组件级                  | 非 exported 且无授权 → 直接拒绝                         |
 
-
 ### 4.2 "多进程单例"？—— 进程内单实例，跨进程共享一份
 
 services/core/java/com/android/server/am/ContentProviderRecord.java
 
-```
+```java
 final class ContentProviderRecord implements ComponentName.WithComponentName {
     static final int MAX_RETRY_COUNT = 3;
     public final ProviderInfo info;
@@ -487,14 +475,13 @@ final class ContentProviderRecord implements ComponentName.WithComponentName {
 - **`FLAG_SINGLE_USER`** ：多用户设备上所有用户共享同一个实例（配合 `singleton` 字段）。
 - **客户端进程内**：`ActivityThread.mProviderMap` 缓存 ProviderClientRecord，同 authority 重复 acquire 不会重复创建/重复请求 AMS。
 
-
-## 05对照组：SharedPreferencesImpl（非 Provider 的本地存储）
+## 05 对照组：SharedPreferencesImpl（非 Provider 的本地存储）
 
 同样是"存数据"，SharedPreferences 是**进程私有的文件 + 内存缓存**，完全不经 system_server 调度，与 Provider 形成鲜明对照：
 
 core/java/android/app/SharedPreferencesImpl.java（节选）
 
-```
+```java
 // Ordering of locking: 为避免死锁，两把锁有严格顺序
 //  - acquire SharedPreferencesImpl.mLock before EditorImpl.mLock
 //  - acquire mWritingToDiskLock before EditorImpl.mLock
@@ -519,8 +506,7 @@ private void startLoadFromDisk() {
 
 设计启示 需要"跨进程 + 权限控制 + 生命周期由系统托管"时用 Provider；进程内小体量键值对用 SharedPreferences（且注意 `apply()` 的 `awaitLoaded` 首读阻塞问题）。两者混用的典型错误：多进程读写同一份 SharedPreferences 文件导致缓存不一致。
 
-
-## 06关键问答（面试高频）
+## 06 关键问答（面试高频）
 
 Q1：为什么 ContentProvider 是四大组件里唯一"可能拉起进程"的？
 
@@ -530,7 +516,6 @@ Q2：ContentProvider.onCreate() 运行在什么线程？对启动速度有什么
 
 主线程。`handleBindApplication`（或暖启动的 `handleInstallProvider`）→ `installContentProviders` → `installProvider` → `attachInfo` → `onCreate()`，全程主线程同步。若 onCreate 慢（如预建数据库、大量初始化），冷启动被拖长；AMS 给宿主的时间是 `CONTENT_PROVIDER_PUBLISH_TIMEOUT_MILLIS = 10s`，超时直接 `removeProcessLocked(..., "timeout publishing content providers")` 杀进程。所以 onCreate 只做轻量初始化，重活延后或异步。
 
-
 Q3：Provider 是"多进程单例"吗？multiprocess 属性是什么意思？
 
 准确说是**宿主进程内单实例、跨进程共享**：system_server 的 ProviderMap 以 authority/ComponentName 缓存唯一 `ContentProviderRecord`，所有客户端共享同一个 `IContentProvider` Binder 端。声明 `android:multiprocess="true"` 后，同 uid 的客户端进程可经 `canRunHere()` 判定（`multiprocess || 同进程名` 且 uid 相同）在**自己进程内实例化本地副本**，省去 Binder 开销——但各副本独立，适合无状态/只读数据。另外 `FLAG_SINGLE_USER` 可让多用户共享同一实例。
@@ -539,11 +524,9 @@ Q4：grantUriPermission 与 readPermission/readPathPermission 的检查链是怎
 
 两层：**①获取层**——AMS `getContentProviderImpl` 调 `checkContentProviderPermission`，检查 exported、全局 readPermission/writePermission、跨 user 等，不过抛 SecurityException；**②访问层**——Provider 方法入口 `enforceReadPermission`：先看全局权限，再逐个匹配 `pathPermissions`（pathPrefix/pathPattern），最后查 URI 临时授权（`grantUriPermission` 或 intent FLAG_GRANT 写入 system_server 的 GUR，Provider 通过 `checkUriPermission` Binder 回 AMS 验证）。临时授权随接收组件销毁/revoke 失效。
 
-
 Q5：CursorWindow 满了会怎样？
 
 分两种情况：①结果集多行、单行小——窗口（默认约 2MB，取自 `config_cursorWindowSizeSize`）只装部分行，客户端 `moveToNext` 滑出窗口后经 `IBulkCursor.getWindow(startPos)` 向宿主请求下一块窗口，按窗分页、上层无感；②单行超过窗口容量——填窗失败抛 `SQLiteBlobTooBigException: Row too big to fit into CursorWindow`。本质：CursorWindow 是 ashmem 共享内存，Binder 只传 fd 和 mStartPos，行数据零拷贝。
-
 
 Q6：Provider 等待超时是 ANR 吗？
 
@@ -553,63 +536,51 @@ Q7：stable 与 unstable 引用有什么区别？
 
 `acquireProvider`（stable）：AMS 建立的 `ContentProviderConnection` 会提升宿主进程优先级（不让其轻易被杀），客户端要显式 release；`acquireUnstableProvider`（unstable）：不保活宿主，宿主可能随时被杀——因此 `ContentResolver.query` 用 unstable 引用并在 `DeadObjectException` 时走 `unstableProviderDied + acquireProvider` 恢复重试。设计意图：尽量不因"有人查了下数据"而强制保活一个后台进程。
 
-
 Q8：客户端进程里 acquireProvider 有并发问题吗？
 
 有专门设计：同 authority+userId 的请求共享一个 `ProviderKey`，多个线程同时未命中时都走 `getContentProvider`（AMS 侧保证第一个 winner），返回 provider=null 的线程在 `key.mLock.wait(20s)`；任何先拿到真实 holder 的线程把结果放进 `key.mHolder` 并 `notifyAll`，等待者取走共享成果——"first one wins + 成果共享"，避免重复冷启动宿主与重复等待。注意拿锁顺序：不能持 AMS 锁去等客户端锁，B binder 线程也不被长期占用。
 
-
-## 07调试与源码索引
+## 07 调试与源码索引
 
 #### 调试命令
 
 | 命令                                                        | 用途                                                                               |
 |-----------------------------------------------------------|----------------------------------------------------------------------------------|
 | `adb shell dumpsys activity providers`                    | 查看所有已发布 Provider、发布它们的进程、各连接计数（stable/unstable/waiting）                          |
-| `adb shell dumpsys activity providers | grep -i <auth>`   | 定位某个 authority 的 ContentProviderRecord 与连接状态                                     |
+| `adb shell dumpsys activity providers \| grep -i <auth>`   | 定位某个 authority 的 ContentProviderRecord 与连接状态                                     |
 | `adb shell content query --uri content://<auth>/path`     | shell 侧直接查询（走 getContentProviderExternal，同步等待路径）；还有 `content insert/update/call` |
 | `adb logcat -s ActivityThread`                            | 客户端侧 "Pub <auth>" 安装日志、"Failed to find provider info" 超时线索                 |
-
-| `adb logcat | grep -E "checkTime|getContentProviderImpl"` | 各阶段耗时打点（getProviderByName / start process / done 等）                              |
+| `adb logcat \| grep -E "checkTime\|getContentProviderImpl"` | 各阶段耗时打点（getProviderByName / start process / done 等）                              |
 | `adb shell am kill / am crash ...`                        | 复现宿主死亡场景，观察 unstable 引用的 DeadObjectException 恢复路径                                |
-
 
 #### 源码索引（AOSP main 分支路径）
 
 | 文件                                                                     | 关注点                                                                                                                                                                                    |
-
 |------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `core/java/android/app/ActivityThread.java`                            | `acquireProvider()`（ProviderKey 等待）、`installContentProviders()`、`installProvider()`、`handleBindApplication()` 中 providers 配发、`notifyContentProviderPublishStatus()`                    |
-
 | `services/core/java/com/android/server/am/ActivityManagerService.java` | `getContentProvider()` / `publishContentProviders()` 入口（实际逻辑在 `mCpHelper`）、超时消息定义                                                                                                      |
 | `services/core/java/com/android/server/am/ContentProviderHelper.java`  | `getContentProviderImpl()`（核心决策）、`publishContentProviders()`、`checkContentProviderPermission()`、`processContentProviderPublishTimedOutLocked()`、`generateApplicationProvidersLocked()` |
 | `services/core/java/com/android/server/am/ContentProviderRecord.java`  | `singleton`、`canRunHere()`、`newHolder()`、连接列表                                                                                                                                          |
-
 | `services/core/java/com/android/server/am/ProviderMap.java`            | byName/byClass 双注册表、dump（TransferPipe 2s 短超时）                                                                                                                                          |
 | `core/java/android/content/ContentResolver.java`                       | `acquireProvider()/acquireUnstableProvider()`、`query()`（DeadObject 恢复、getCount 强制执行）、两个超时常量                                                                                            |
 | `core/java/android/database/CursorWindow.java`                         | `nativeCreate / nativeCreateFromParcel / nativeWriteToParcel`（ashmem 共享内存）                                                                                                             |
-
 | `core/java/android/database/sqlite/SQLiteDatabase.java`                | SQLite 查询执行与 fillWindow 数据源头                                                                                                                                                           |
 | `core/java/android/content/ContentProvider.java`                       | `attachInfo()`（权限注入 + onCreate 主线程调用）                                                                                                                                                  |
 | `core/java/android/app/SharedPreferencesImpl.java`                     | 对照组：锁顺序、异步加载、apply/commit 写盘                                                                                                                                                           |
 
-
-## 08一页速查
+## 08 一页速查
 
 | 问题          | 答案要点                                                                                                                                                              |
 |-------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | 发布入口        | attachApplication → generateApplicationProvidersLocked → bindApplication 携带 providers → handleBindApplication → installContentProviders → publishContentProviders |
 | 访问入口        | ContentResolver.acquireProvider → ActivityThread.acquireProvider（本地缓存 → AMS.getContentProvider → getContentProviderImpl）                                          |
-
 | 三种宿主状态      | 已发布（直接返回 binder）/ 暖（进程活，scheduleInstallProvider）/ 冷（startProcessLocked，HostingRecord=CONTENT_PROVIDER）                                                            |
 | 等待机制        | App 调用者：AMS 立即回空 holder，客户端 `key.mLock.wait(20s)`，由 `notifyContentProviderPublishStatus` 回调唤醒；shell：system_server 内 `cpr.wait()`                                  |
-
 | 两条超时        | 宿主 publish 10s → 杀进程（REASON_INITIALIZATION_FAILURE）；客户端 ready 20s → "Failed to find provider info"                                                                |
 | onCreate 线程 | 宿主主线程（attachInfo 同步调用），慢则拖冷启动、10s 被杀                                                                                                                              |
 | 单例语义        | 宿主进程内单实例（ProviderMap 唯一记录）；multiprocess=true 时同 uid 客户端可实例化本地副本；FLAG_SINGLE_USER 跨用户共享                                                                            |
 | 权限三层        | exported → read/writePermission（全局）→ pathPermissions（按路径）→ grantUriPermission 临时授权（GUR + checkUriPermission）                                                      |
 | 数据通道        | query 等 SQL 操作走 IContentProvider Binder；行数据走 CursorWindow（ashmem ≈2MB），Parcel 只传 startPos + fd；滑出窗口按窗分页，单行超窗抛 SQLiteBlobTooBigException                           |
-
 | 引用计数        | stable 保活宿主需 release；unstable 不保活，宿主死亡 DeadObjectException 自动恢复重试                                                                                                 |
 
 走读结论 Provider 的本质是**"把一次跨进程数据访问，升级成一次带超时、带权限、带进程生命周期的调度事件"**：system_server 是唯一的调度中枢（ProviderMap 是事实上的注册表），宿主进程的生死由使用方的需求驱动，数据面则被刻意从 Binder 通道剥离到 ashmem（CursorWindow），使"控制面小消息、数据面零拷贝"。理解了"空 holder + 两端 wait/notify + 两条超时"这套异步握手，Provider 的一切表象（拉起进程、ANR 争议、publish 超时被杀）都有据可查。对照 SharedPreferencesImpl 可见：没有系统调度参与的存储，永远只是进程的私产。

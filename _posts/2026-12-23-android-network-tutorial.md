@@ -9,6 +9,7 @@ tags: [Knowledge, Android, Network]
 permalink: /kb/internet/android-network-tutorial/
 ---
 {% raw %}
+
 # Android 工程师网络进阶之路
 
 网络是 Android 面试与实际业务中最容易拉开差距的领域之一。这份教程按「入门 → 熟悉 → 精通」三阶段组织，每个阶段对应明确的技能验收标准，配套代码、动手任务与面试要点。勾选进度会自动保存在本地。
@@ -26,7 +27,6 @@ permalink: /kb/internet/android-network-tutorial/
 - HTTPS / TLS 流程
 - HTTP/2 与连接复用
 - 拦截器、缓存、WebSocket
-
 
 ### 能优化 & 造轮子
 
@@ -52,7 +52,6 @@ permalink: /kb/internet/android-network-tutorial/
 | 网络层             | **网络层**       | IP、路由 —— 决定数据发给谁                                |
 | 数据链路层 / 物理层     | **链路层**       | WiFi、蜂窝网络、以太网                                   |
 
-
 #### 一次网络请求的完整旅程
 
 在 App 里调用 `client.newCall(request).execute()` 之后，数据大致经历：
@@ -73,15 +72,16 @@ permalink: /kb/internet/android-network-tutorial/
 - 手绘一张图：从 `onResponse()` 往下追到网线，标出每一层封装的报文名（HTTP 报文 → TCP 段 → IP 包 → 帧）。
 - adb shell 里执行 `ping www.baidu.com` 和 `ping 14.215.177.38`，理解域名 vs IP。
 
-
 ### 第 2 章 HTTP 基础与请求 anatomy
 
 #### HTTP 报文长什么样
 
 一次真实的请求 / 响应text
 
-```
+```text
+
 # 请求
+
 POST /api/v1/login HTTP/1.1          # 请求行：方法 + 路径 + 版本
 Host: api.example.com                # 头部
 Content-Type: application/json
@@ -91,6 +91,7 @@ Content-Length: 45
 {"username":"tom","password":"***"}   # 请求体
 
 # 响应
+
 HTTP/1.1 200 OK
 Content-Type: application/json
 Cache-Control: max-age=3600
@@ -109,7 +110,6 @@ GET 请求也可以有 body（HTTP 规范不禁止），但大部分服务器/�
 
 高频面试题：① 301 与 302 区别（永久/临时重定向，浏览器缓存行为不同）；② 304 如何产生（协商缓存：ETag/If-None-Match、Last-Modified/If-Modified-Since）；③ 强缓存与协商缓存的区别。
 
-
 ##### ✅ 动手任务
 
 - 用 `curl -v https://httpbin.org/get` 观察完整请求/响应头。
@@ -125,7 +125,7 @@ Android 9 起默认禁明文 HTTP。业务允许 HTTP 需在 Manifest 配置 `an
 
 ① HttpURLConnection（系统自带，不推荐再用）Kotlin
 
-```
+```kotlin
 // 了解即可：面试会问"为什么不用它"
 val url = URL("https://httpbin.org/get")
 (url.openConnection() as HttpURLConnection).apply {
@@ -139,7 +139,7 @@ val url = URL("https://httpbin.org/get")
 
 ② OkHttp 同步请求Kotlin
 
-```
+```kotlin
 val client = OkHttpClient()
 val request = Request.Builder()
     .url("https://httpbin.org/get")
@@ -156,7 +156,7 @@ thread {
 
 ③ OkHttp 异步请求（业务常用）Kotlin
 
-```
+```kotlin
 client.newCall(request).enqueue(object : Callback {
     override fun onResponse(call: Call, response: Response) {
         response.use { body?.string()?.let(::println) }  // 回调在子线程！
@@ -169,7 +169,7 @@ client.newCall(request).enqueue(object : Callback {
 
 用 suspendCancellableCoroutine 包一层Kotlin
 
-```
+```kotlin
 suspend fun Call.await(): Response =
     suspendCancellableCoroutine { continuation ->
         enqueue(object : Callback {
@@ -189,7 +189,6 @@ lifecycleScope.launch {
 
 三个新手必踩的坑：① 回调在子线程，直接改 UI 会崩；② `response.body.string()` 只能调用一次（流式读取）；③ 每个 App 全局共享一个 OkHttpClient 实例，不要每次请求 new 一个。
 
-
 ##### ✅ 动手任务
 
 - 封装一个 `HttpService` 单例：持有全局 client，提供 GET/POST 方法，自动打日志。
@@ -207,7 +206,7 @@ lifecycleScope.launch {
 
 build.gradle.ktsKotlin DSL
 
-```
+```gradle
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.retrofit2:retrofit:2.11.0")
@@ -220,7 +219,7 @@ dependencies {
 
 定义 API 接口Kotlin
 
-```
+```kotlin
 interface GitHubApi {
     @GET("users/{user}/repos")
     suspend fun listRepos(
@@ -238,7 +237,7 @@ data class Repo(val id: Long, val name: String, val stars: Int = 0)
 
 组装并调用Kotlin
 
-```
+```kotlin
 val client = OkHttpClient.Builder()
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(15, TimeUnit.SECONDS)
@@ -275,7 +274,6 @@ lifecycleScope.launch {
 
 Retrofit 接口里 suspend 函数 + kotlinx.serialization 是当前最佳实践：无 Gson 反射开销、空类型安全（Kotlin 空安全直接映射 HTTP 的 200/404）。
 
-
 ##### ✅ 动手任务
 
 - 用 GitHub API 完成一个「查看用户仓库列表」小页面：ViewModel + Repository 分层，处理加载/空/错误三种状态。
@@ -291,12 +289,11 @@ Retrofit 接口里 suspend 函数 + kotlinx.serialization 是当前最佳实践�
 | **Moshi**                 | codegen/反射 | ✅ 备选：Kotlin data class 支持好            |
 | Gson                      | 反射         | ⚠️ 遗留项目可容忍；Kotlin 非空字段会被塞 null、泛型擦除坑多 |
 
-
 #### 业务错误 ≠ 网络错误：统一封装
 
 两种失败必须分开处理Kotlin
 
-```
+```kotlin
 sealed interface NetworkResult<out T> {
     data class Success<T>(val data: T) : NetworkResult<T>
     data class HttpError(val code: Int, val message: String?) : NetworkResult<Nothing>
@@ -339,7 +336,6 @@ IOException 是个筐：超时（SocketTimeoutException）、断网（UnknownHos
 
 **本质原因：双方都需要确认「我的发送能力与对方的接收能力」同时可达**。两次握手无法防止历史失效的 SYN 建立错误连接（旧请求迟到，服务端单方面开连接，白白浪费资源）。
 
-
 #### 四次挥手
 
 1. 主动方 → FIN（"我没有数据了"）
@@ -359,7 +355,6 @@ TIME_WAIT 存在的意义：① 确保最后一个 ACK 能重传送达；② 让
 
 高频题：① 三次握手/四次挥手每一步的 seq/ack 值变化；② 为什么挥手要四次而握手只要三次（被动关闭方可能还有数据要发）；③ TIME_WAIT 为什么等 2MSL；④ TCP 粘包拆包为什么存在（TCP 是字节流，没有消息边界）——粘包的直接对策就是第 11 章的应用层协议设计。
 
-
 ##### ✅ 动手任务
 
 - Wireshark 过滤 `tcp.handshake`，抓一次完整握手，逐包核对 seq/ack。
@@ -375,8 +370,9 @@ HTTPS = HTTP + TLS，解决明文 HTTP 的三大问题：**窃听**（加密）�
 
 TLS 1.2 握手 · 2-RTTsequence
 
-```
+```cpp
 Client                                    Server
+
   | --- ClientHello ------------------------> |   ① 支持的TLS版本/加密套件 + 客户端随机数
   | <----------------- ServerHello ----------- |   ② 选定套件 + 服务器随机数
   | <---------------- Certificate ----------- |   ③ 服务器证书（含公钥）
@@ -384,6 +380,7 @@ Client                                    Server
   | --- ClientKeyExchange ------------------> |   ④ 客户端生成预主密钥，用服务器公钥加密发送
   | --- ChangeCipherSpec + Finished ---------> |   ⑤ 双方用 (随机数1+2+预主密钥) 派生会话密钥
   | <------ ChangeCipherSpec + Finished ------ |      之后全部对称加密通信
+
 ```
 
 #### 核心设计：非对称只用来交换密钥，数据全走对称加密
@@ -392,7 +389,6 @@ Client                                    Server
 - **对称（AES-GCM 等）**：快，加密真正的业务数据。
 - **ECDHE vs RSA 密钥交换**：ECDHE 支持「前向安全」——服务器私钥日后泄露也无法解密历史流量。TLS 1.3 已强制要求。
 
-
 #### 证书链验证：为什么自签证书会报错
 
 系统内置一组受信任的根 CA 公钥 → 校验服务器证书的签名 → 逐级验证证书链 → 检查域名（SAN）与有效期。任何一环失败即握手终止——你在 App 里看到 `SSLHandshakeException`，八成是这里。
@@ -400,7 +396,6 @@ Client                                    Server
 在 App 里信任用户安装的证书等于关闭 HTTPS 防护。Charles 抓包能看 HTTPS，正是因为它在手机里装了自签 CA——生产环境务必限制（见第 15 章 network security config）。
 
 TLS 1.3 关键改进：握手压缩到 **1-RTT**（ClientHello 直接带上密钥交换参数），支持 **0-RTT 会话恢复**；废弃 RSA 静态密钥交换，全面前向安全；精简加密套件。面试对比「TLS1.2 vs 1.3」是熟悉篇的分水岭题。
-
 
 ##### ✅ 动手任务
 
@@ -415,7 +410,6 @@ TLS 1.3 关键改进：握手压缩到 **1-RTT**（ClientHello 直接带上密�
 | **HTTP/2**   | 二进制分帧、多路复用（一个连接并发多请求）、头部压缩 HPACK、服务器推送                     | 建立在 TCP 上 —— TCP 层丢包会阻塞所有流（TCP 队头阻塞）；握手仍要 TCP+TLS 2~3 RTT |
 | **HTTP/3**   | 基于 **QUIC**（UDP）：彻底解决队头阻塞、0/1-RTT 建连、连接迁移（换 WiFi 不掉线）、内建加密 | UDP 被部分网络封锁；服务器/运维成本                                      |
 
-
 #### 为什么 Android 端关心这个
 
 - OkHttp 4.x/5.x 已原生支持 HTTP/2；HTTP/3 需要 [OkHttp 5 的 QuicTransport](https://default.kinfra.myqcloud.com/2/S7kMBeYFe3mLbfen2pRfj9A/bd1da3008aacf5ba84c1b566281f544c-3aa246e1db7d4cb1a572d4377a7d8b28.html?t=6b1ba4df&sign=7d127a6107a0799f3d6ea68fb2ebd95c01b1c2fc#c13) 或 Cronet（Google Play Services 提供）。
@@ -423,7 +417,6 @@ TLS 1.3 关键改进：握手压缩到 **1-RTT**（ClientHello 直接带上密�
 - 弱网下 HTTP/3 的 0-RTT 与连接迁移是 App「秒开」的关键武器。
 
 高频题：① HTTP/1.1 的队头阻塞在 HTTP/2 里解决了吗？（应用层解决了，TCP 层没有——所以才有 HTTP/3）；② HPACK 压缩为什么能省流量（静态表 + 动态表 + Huffman 编码）；③ QUIC 的连接迁移为什么可能（用 Connection ID 标识连接而不是四元组）。
-
 
 ##### ✅ 动手任务
 
@@ -436,7 +429,7 @@ TLS 1.3 关键改进：握手压缩到 **1-RTT**（ClientHello 直接带上密�
 
 请求的执行顺序（自上而下，响应反向返回）text
 
-```
+```text
 用户拦截器(application interceptors)
   → RetryAndFollowUpInterceptor     # 重试与重定向（最多20次）
   → BridgeInterceptor               # 补全请求头（Host/UA/Content-Length/cookie）、处理gzip
@@ -454,7 +447,6 @@ TLS 1.3 关键改进：握手压缩到 **1-RTT**（ClientHello 直接带上密�
 | 能拿到  | 用户原始请求                | 经 Bridge 补全后的最终请求     |
 | 典型用途 | 加 Token、公共参数、日志、埋点    | 观察缓存命中、网络层调试          |
 
-
 #### 连接池（ConnectionPool）
 
 - 默认保留 **5 个空闲连接，存活 5 分钟**；HTTP/2 下一条连接可承载多路请求。
@@ -467,7 +459,7 @@ OkHttp 内置磁盘缓存（默认无，需手动开启）。命中逻辑遵循 
 
 开启缓存Kotlin
 
-```
+```kotlin
 val client = OkHttpClient.Builder()
     .cache(Cache(File(context.cacheDir, "http_cache"), 20L * 1024 * 1024))
     .build()
@@ -478,7 +470,6 @@ val offline = request.newBuilder()
 ```
 
 实战频率最高的自定义拦截器：① 统一加 Token + 401 自动刷新重发；② 公共参数（设备号/版本号/时间戳）注入；③ 响应日志脱敏。第 13 章源码剖析时你会看到每一步在源码里的位置。
-
 
 ##### ✅ 动手任务
 
@@ -495,7 +486,6 @@ val offline = request.newBuilder()
 4. suspend 函数通过 `suspend + 返回值泛型` 被翻译成一次 `enqueue`，协程挂起等待结果。
 5. 响应由 `ConverterFactory` 反序列化后返回。
 
-
 #### 必须理解的细节
 
 - **baseUrl 与路径拼接**：baseUrl 以 / 结尾 + 相对路径不以 / 开头 = 正确拼接；两处都带 / 会以 baseUrl 根为准（丢路径前缀），这是线上事故级坑。
@@ -510,14 +500,13 @@ val offline = request.newBuilder()
 - 自定义 CallAdapter：让所有接口直接返回 `NetworkResult<T>`，消灭重复的 try/catch 模板代码。
 - 用反射打印某个 API 方法的注解解析结果，验证 ServiceMethod 缓存。
 
-
 ### 第 11 章 Socket、WebSocket 与长连接
 
 #### TCP Socket：一切长连接的地基
 
 最小可用客户端Kotlin
 
-```
+```kotlin
 val socket = Socket("10.0.0.2", 9000)     // TCP 连接建立（三次握手在此发生）
 val out = socket.getOutputStream()
 val input = BufferedReader(InputStreamReader(socket.getInputStream()))
@@ -529,14 +518,13 @@ println(input.readLine())             // 按行读 = 解决 TCP 粘包
 
 TCP 是字节流，**没有消息边界**。应用层必须自己定义：定长帧 / 分隔符（\n）/ 长度前缀（推荐，如 [4字节length][payload]）/ 协议化格式（Protobuf+length）。
 
-
 #### WebSocket：HTTP 握手 + 全双工长连接
 
 握手借用 HTTP（101 Switching Protocols + Upgrade 头），之后切换到 WebSocket 帧协议，双端都可主动推送。适合 IM、实时通知、协同编辑。Android 端首选 **OkHttp 内置的 WebSocket**：
 
 OkHttp WebSocket + 心跳重连Kotlin
 
-```
+```kotlin
 val ws = client.newWebSocket(
     Request.Builder().url("wss://echo.websocket.org").build(),
     object : WebSocketListener() {
@@ -578,7 +566,6 @@ val ws = client.newWebSocket(
 - 边缘节点就近返回，源站压力下降；命中率的敌人是 `Cache-Control` 配置与回源策略。
 - App 场景：图片/视频/H5 资源走 CDN，API 走源站，URL 上带版本号做资源更新。
 
-
 #### 调试三件套
 
 | 工具                          | 定位什么                                        |
@@ -588,7 +575,6 @@ val ws = client.newWebSocket(
 | **adb / logcat + 应用内日志拦截器** | 线上复现：okhttp 日志 + 自定义耗时埋点 + crash 上报         |
 
 抓不到 HTTPS 包的自查清单：① 证书没装进「用户证书」且 targetSdk ≥ 24 需 network security config 放行；② App 开了 SSL Pinning；③ HTTP/3(QUIC) 流量 Charles 抓不到（先关掉或让 App 禁用 QUIC）。
-
 
 ##### ✅ 动手任务
 
@@ -605,7 +591,7 @@ val ws = client.newWebSocket(
 
 一次 newCall 从创建到执行的调用链text
 
-```
+```text
 OkHttpClient                       # 全局配置：连接池/缓存/调度器/拦截器
  └─ RealCall                       # Call 的实现：一次请求的载体
      ├─ (同步) execute()  → client.dispatcher.executed() → run() 拦截器链直接跑
@@ -615,7 +601,6 @@ OkHttpClient                       # 全局配置：连接池/缓存/调度器/�
                              └─ 线程池执行 → 同步逻辑复用 run()
 ```
 
-
 #### 逐层拆解关键源码要点
 
 - **Dispatcher**：并发闸门。超过 `maxRequestsPerHost=5` 的同 Host 请求进 ready 队列排队——图片列表并发加载时这就是吞吐瓶颈，可按业务调大。
@@ -624,12 +609,11 @@ OkHttpClient                       # 全局配置：连接池/缓存/调度器/�
 - **Exchange / Codec**：抽象出「一次请求-响应交换」。HTTP/1.1 的 Http1ExchangeCodec vs HTTP/2 的 Http2ExchangeCodec——版本差异被封装在 Codec 里，上层无感。
 - **CacheInterceptor**：对照 RFC 7234 实现。`CacheStrategy` 决定「用缓存 / 发网络 / 都要」三选一。
 
-
 #### 为什么建议带着问题读
 
 读完你应该能回答的问题清单checklist
 
-```
+```text
 1. 同步请求会占用 Dispatcher 的 maxRequests 名额吗？ # 不会
 2. 为什么重试后 application interceptor 不再执行？    # 在责任链之外
 3. 连接复用的判定条件是什么？                        # route 相同 + 连接健康 + 多路复用容量
@@ -657,7 +641,6 @@ OkHttpClient                       # 全局配置：连接池/缓存/调度器/�
 | 建连耗时占比             | TCP+TLS 时间 / 总时间 | < 30%（过高说明复用差）   |
 | 弱网成功率              | 弱网模拟下的成功率        | 专项基线                |
 
-
 #### 优化清单（按投入产出排序）
 
 1. **连接复用**：全局单例 client、避免不必要的 Host 分裂（域名收敛）、HTTP/2。
@@ -669,12 +652,11 @@ OkHttpClient                       # 全局配置：连接池/缓存/调度器/�
 7. **协议升级**：HTTP/3(QUIC) 灰度，弱网地区优先；QUIC 网络库 Cronet / OkHttp5。
 8. **预加载**：列表图片预取、首页数据预热（注意不要过度拉取浪费流量）。
 
-
 #### HTTPDNS + IP 直连 实战样例
 
 核心思路：DNS 拿 IP → 换 URL host → 注入 SNI 保住 HTTPSKotlin
 
-```
+```kotlin
 val ip = httpDns.getIpByHostAsync("api.example.com")   // HTTPDNS 服务
 val url = original.replace("api.example.com", ip)        // URL 用 IP
 val req = Request.Builder()
@@ -694,7 +676,6 @@ val client = OkHttpClient.Builder()
 
 优化最大的坑：没有对照实验。任何优化项上线前必须用 AB 或灰度验证，指标没涨就回滚——网络优化 70% 的工作量在度量与验证，30% 在改代码。
 
-
 ##### ✅ 动手任务（小型专项演练）
 
 - 给第 5 章的天气 App 做「弱网专项」：Charles 模拟 100kbps/200ms 丢包 5%，记录基线 → 落地缓存 + 重试 + 超时分级 → 复测对比，写成一页优化报告。
@@ -706,13 +687,12 @@ val client = OkHttpClient.Builder()
 
 res/xml/network_security_config.xmlXML
 
-```
+```xml
 <network-security-config>
     <!-- 全局禁明文 -->
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
-            <certificates src="system" />        
-
+            <certificates src="system" />
 
   第 16 章 大文件下载与断点续传
 
@@ -721,9 +701,7 @@ res/xml/network_security_config.xmlXML
     Range 请求：Range: bytes=1000000-，服务器响应 206 Partial Content + Content-Range。
       分片下载：把文件切成 N 段并发请求（多线程下载的核心），最后合并。
       本地记录：DB/文件记录每段已下载字节数，重试从中断处继续。
-    
 
-      
 单线程断点续传最小实现Kotlin
       fun download(url: String, file: File) {
     val downloaded = if (file.exists()) file.length() else 0L
@@ -748,34 +726,26 @@ res/xml/network_security_config.xmlXML
     }
 }
 
-    
-
     生产级要点
 
     Retrofit 大文件：接口方法返回 @Streaming ResponseBody，否则 OkHttp 会把整个文件读进内存（OOM 事故高发点）。
       多线程分片：参考开源库（如 Aria / FileDownloader）或自研：每段一个 Call + 进度 DB + 合并校验（MD5/SHA-256）。
       服务端配合：必须支持 Range 且返回稳定的 ETag/Last-Modified（文件变了续传就是脏数据——续传前先 HEAD 校验一致性）。
       移动网络礼仪：蜂窝网络下默认禁止自动下载大文件，仅 WiFi 触发（ConnectivityManager 约束）。
-    
-校验下载完整性用哈希而不是 Content-Length——代理/网关可能注入内容或改变传输编码。
 
-    
+校验下载完整性用哈希而不是 Content-Length——代理/网关可能注入内容或改变传输编码。
 
       ✅ 动手任务
 
       实现一个下载器：支持暂停/恢复/断点续传/进度回调，下载一个 50MB 文件，中途杀进程重启验证续传。
         升级为 4 线程分片版本，对比单线程在弱网下的总耗时。
 
-      
     第 17 章 自研网络层设计（架构思维）
 
     为什么不是「重写 OkHttp」，而是「面向业务的门面」
 
     成熟的网络层 = 传输层（OkHttp/Cronet 可替换）+ 业务语义层（重试/加密/埋点/协议约定）+ 治理层（开关/灰度/降级）。直接裸调 Retrofit 的团队，最后都会长出一堆散落的 try/catch 和重复拦截器。
 
-    
-
-      
 分层参考架构text
       ┌─────────────────────────────────────────────┐
 │  业务层：Feature 模块调用 apiService.xxx()     │
@@ -792,25 +762,20 @@ res/xml/network_security_config.xmlXML
 │  序列化（可替换）：kotlinx.serialization        │
 └─────────────────────────────────────────────┘
 
-    
-
     设计核心决策点
 
     面向接口而非实现：业务只依赖 NetworkService 接口，底层从 OkHttp 换 Cronet 不改业务代码。
       一切可配置下发：超时、重试次数、域名列表、开关全部服务端可调——线上事故的止血速度取决于配置生效速度。
       可观测优先：埋点在设计期就定义（每个阶段耗时、错误分类码），不要事后补。
       失败语义明确：区分「可重试错误」（超时、5xx）与「不可重试错误」（4xx、签名失败），让重试策略有据可依。
-    
-架构面试题：① 如果让你从零设计公司网络层，分层怎么画、哪些可替换、哪些必须全局唯一；② 为什么要做域名收敛与治理开关；③ 拦截器顺序对功能的影响（签名拦截器必须在加密之后/之前取决于签名对象——先想清楚签名的是密文还是明文）。
 
-    
+架构面试题：① 如果让你从零设计公司网络层，分层怎么画、哪些可替换、哪些必须全局唯一；② 为什么要做域名收敛与治理开关；③ 拦截器顺序对功能的影响（签名拦截器必须在加密之后/之前取决于签名对象——先想清楚签名的是密文还是明文）。
 
       ✅ 动手任务
 
       把第 4/5/9/10 章的产出整合成一个 lib-network module：门面 + 插件化拦截器 + NetworkResult + 可下发配置。
         写一份 README 说明分层与扩展方式——架构能力的证明是「别人能照着接」。
 
-      
     第 18 章 网络监控与指标体系
 
     监控什么
@@ -820,9 +785,6 @@ res/xml/network_security_config.xmlXML
       体验：页面首屏接口完成时间、弱网识别（RTT/丢包率）触发的降级率。
     EventListener：一次埋点全带走
 
-    
-
-      
 关键回调与对应阶段Kotlin
       class ApmEventListener : EventListener() {
     override fun callStart(call: Call) { record(call, "callStart") }
@@ -842,24 +804,19 @@ res/xml/network_security_config.xmlXML
     }
 }
 
-    
-
     闭环：告警 → 定位 → 止血
 
     告警：成功率环比跌 2% / P90 涨 50% 触发分级告警。
       定位：多维下钻（运营商 × 地域 × 域名 × 客户端版本），配合 traceId 关联服务端日志。
       止血：切换备用域名 / 开启本地缓存降级 / 调大超时——全部要求配置化秒级生效。
-    
-精通篇毕业项目：把你 App 的网络监控从 0 到 1 建起来（EventListener 埋点 + 上报 + 看板），然后挑一个指标做优化专项并复测。这份经历放在简历上是硬通货。
 
-    
+精通篇毕业项目：把你 App 的网络监控从 0 到 1 建起来（EventListener 埋点 + 上报 + 看板），然后挑一个指标做优化专项并复测。这份经历放在简历上是硬通货。
 
       ✅ 动手任务
 
       实现 ApmEventListener，接入任意后端（哪怕只是打到一个本地文件），产出一份耗时分布报告。
         设计一张监控看板草图：核心指标、维度、告警阈值。
-      
-    
+
 ```
 
 ## 学习资源与书单
@@ -871,7 +828,6 @@ res/xml/network_security_config.xmlXML
 | OkHttp / Retrofit 官方文档与源码      | 熟悉 → 精通 | 源码是 Android 网络面试的最强弹药 |
 | RFC 7230-7235 / RFC 9000(QUIC) | 精通      | 有争议细节时，一手来源永远是对的      |
 | Charles / Wireshark / adb      | 全程      | 工具能力 = 定位问题的速度        |
-
 
 #### 推荐节奏（按每周 8~10 小时投入估算）
 
