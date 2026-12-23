@@ -19,7 +19,7 @@ tags: [设计模式, 面向对象, OOP]
 > 3. 可扩展性好
 > 4. 灵活性好
 
-PS：[第二次软件危机](#http://www.parallellabs.com/2010/04/01/the-third-software-crisis/)
+PS：[第二次软件危机](http://www.parallellabs.com/2010/04/01/the-third-software-crisis/)
 
 <!-- more -->
 ## 从抽象说起
