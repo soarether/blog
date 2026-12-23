@@ -426,8 +426,121 @@ case BR_TRANSACTION: {
 
 ### 6.4 时序图④：一次同步调用全链路
 
-客户端线程 (caller)BinderProxy → IPCThreadState::transact内核驱动 binder.cbinder_ioctl / binder_transaction服务进程 idle 线程 binder:X_2阻塞在 ioctl(BINDER_WRITE_READ)01writeTransactionData(BC_TRANSACTION)：cmd + binder_transaction_data 进 mOut02ioctl(BINDER_WRITE_READ)：写 mOut(BC_TRANSACTION) + 请求读03binder_thread_write → binder_transaction()：handle → ref → node → target_proc（handle=0 则 ctx_mgr_node）04binder_alloc_new_buf：在【服务进程】的 mmap 区切一块 binder_bufferoneway 走异步区(配额减半)；放不下 → -ENOSPC → BR_FAILED_REPLY05copy_from_user：数据一次拷入该 buffer；遍历 offsets 翻译 binder 对象BINDER→HANDLE / HANDLE→HANDLE / fd 安装 / 优先级继承06binder_proc_transaction：binder_select_thread_ilocked 挑空闲线程挂 thread->todo；tcomplete(TRANSACTION_COMPLETE) 延迟入队给调用方07wake_up_interruptible_sync → 服务线程的 ioctl 返回08同一 ioctl 读出 BR_TRANSACTION_COMPLETE（请求已被接收）waitForResponse 循环：再次 talkWithDriver，阻塞等 reply09binder_thread_read：BR_TRANSACTION + binder_transaction_datadata.
-ptr.buffer = 服务进程自己 mmap 区的地址（零拷贝）10executeCommand：mCallingPid/Uid=内核盖章身份cookie→BBinder→transact→onTransact(AIDL 分发) 干活11sendReply：ioctl 写 BC_REPLY12binder_transaction(reply=1)：in_reply_to→目标=客户端线程在【客户端】mmap 区分配 buffer → 拷贝 → 挂 client thread->todo → 唤醒同时释放 in_reply_to、恢复服务线程优先级13BR_REPLY → reply->ipcSetDataReference（指向自己 mmap 区）→ transact 返回14reply Parcel 析构 → BC_FREE_BUFFER（搭下次 ioctl 顺风车归还 buffer）一次同步调用 = 客户端 2 次 ioctl + 服务端 2 次 ioctl；数据只经历一次 copy_from_user；buffer 生命周期：分配(3)→翻译(5)→使用(9/13)→BC_FREE_BUFFER 归还(14)oneway 调用则是：客户端 1 次 ioctl(拿到 COMPLETE 即返回)，服务端同 09→10，无 11~13
+<style>
+.seq-figure{background:#0b1220;border:1px solid rgba(148,163,184,.35);border-radius:8px;padding:0;color:#cbd5e1;overflow-x:auto;margin:1.25rem 0}
+.seq-canvas{position:relative;width:860px;height:1012px;margin:0 auto;font-size:10.5px;line-height:1.45;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+.seq-canvas .seq-lane{position:absolute;top:12px;width:236px;height:52px;border:1px solid;border-radius:8px;text-align:center;padding:6px 8px;box-sizing:border-box;background:rgba(15,23,42,.6)}
+.seq-canvas .seq-lane-title{font-size:13px;font-weight:600;line-height:1.5}
+.seq-canvas .seq-lane-sub{font-size:10.5px;opacity:.78;line-height:1.5;white-space:nowrap}
+.seq-lane.blue{border-color:#3b82f6;color:#60a5fa}
+.seq-lane.green{border-color:#22c55e;color:#4ade80}
+.seq-lane.orange{border-color:#f59e0b;color:#fbbf24}
+.seq-canvas .seq-life{position:absolute;top:68px;height:824px;border-left:1px dashed rgba(148,163,184,.45)}
+.seq-canvas .seq-step{position:absolute;left:0;width:100%;height:56px}
+.seq-canvas .seq-no{position:absolute;left:16px;top:1px;font-family:ui-monospace,Consolas,monospace;font-size:10.5px;color:#7f8ea3}
+.seq-canvas .seq-label{position:absolute;top:0;font-size:10.5px;line-height:1.42;color:#d5dde8}
+.seq-canvas .seq-label .kw{color:#93c5fd}
+.seq-canvas .seq-label .dim{color:#94a3b8}
+.seq-canvas .seq-arrow{position:absolute;height:0;border-top:2px solid currentColor;color:#60a5fa;top:37px}
+.seq-canvas .seq-arrow::after{content:"";position:absolute;top:-5px;width:0;height:0;border-top:4.5px solid transparent;border-bottom:4.5px solid transparent}
+.seq-canvas .seq-arrow.right::after{right:-1px;border-left:8px solid currentColor}
+.seq-canvas .seq-arrow.left::after{left:-1px;border-right:8px solid currentColor}
+.seq-canvas .seq-arrow.green{color:#34d399}
+.seq-canvas .seq-arrow.orange{color:#f59e0b}
+.seq-canvas .seq-arrow.blue{color:#60a5fa}
+.seq-canvas .seq-loop{position:absolute;top:40px;width:58px;height:16px;border:2px solid currentColor;border-left:none;border-radius:0 2px 2px 0;color:#60a5fa}
+.seq-canvas .seq-loop::after{content:"";position:absolute;left:-1px;bottom:-6px;width:0;height:0;border-left:8px solid currentColor;border-top:4.5px solid transparent;border-bottom:4.5px solid transparent}
+.seq-canvas .seq-loop.green{color:#34d399}
+.seq-canvas .seq-loop.orange{color:#f59e0b}
+.seq-canvas .seq-summary{position:absolute;left:16px;right:16px;top:900px;border:1px solid rgba(148,163,184,.4);background:rgba(30,41,59,.55);border-radius:6px;padding:10px 14px;font-size:11px;line-height:1.65;color:#cbd5e1}
+.seq-canvas .seq-summary .sub{font-size:10.5px;color:#94a3b8}
+</style>
+<div class="seq-figure">
+<div class="seq-canvas">
+  <div class="seq-lane blue" style="left:24px"><div class="seq-lane-title">客户端线程（caller）</div><div class="seq-lane-sub">BinderProxy → IPCThreadState::transact</div></div>
+  <div class="seq-lane green" style="left:312px"><div class="seq-lane-title">内核驱动 binder.c</div><div class="seq-lane-sub">binder_ioctl / binder_transaction</div></div>
+  <div class="seq-lane orange" style="left:600px"><div class="seq-lane-title">服务进程 idle 线程 binder:X_2</div><div class="seq-lane-sub">阻塞在 ioctl(BINDER_WRITE_READ)</div></div>
+  <div class="seq-life" style="left:142px"></div>
+  <div class="seq-life" style="left:430px"></div>
+  <div class="seq-life" style="left:718px"></div>
+
+  <div class="seq-step" style="top:82px">
+    <span class="seq-no">01</span>
+    <div class="seq-loop blue" style="left:148px"></div>
+    <div class="seq-label" style="left:214px;width:600px">writeTransactionData(BC_TRANSACTION)：cmd + binder_transaction_data 进 mOut</div>
+  </div>
+  <div class="seq-step" style="top:140px">
+    <span class="seq-no">02</span>
+    <div class="seq-label" style="left:150px;width:280px">ioctl(BINDER_WRITE_READ)：写 mOut(BC_TRANSACTION) + 请求读</div>
+    <div class="seq-arrow right blue" style="left:142px;width:288px"></div>
+  </div>
+  <div class="seq-step" style="top:198px">
+    <span class="seq-no">03</span>
+    <div class="seq-label" style="left:440px;width:410px">binder_thread_write → binder_transaction()：<br>handle → ref → node → target_proc（handle=0 则 ctx_mgr_node）</div>
+    <div class="seq-loop green" style="left:436px"></div>
+  </div>
+  <div class="seq-step" style="top:256px">
+    <span class="seq-no">04</span>
+    <div class="seq-label" style="left:440px;width:410px">binder_alloc_new_buf：在【服务进程】的 mmap 区切一块 binder_buffer<br><span class="dim">oneway 走异步区(配额减半)；放不下 → -ENOSPC → BR_FAILED_REPLY</span></div>
+    <div class="seq-loop green" style="left:436px"></div>
+  </div>
+  <div class="seq-step" style="top:314px">
+    <span class="seq-no">05</span>
+    <div class="seq-label" style="left:440px;width:410px">copy_from_user：数据一次拷入该 buffer；遍历 offsets 翻译 binder 对象<br><span class="dim">BINDER→HANDLE / HANDLE→HANDLE / fd 安装 / 优先级继承</span></div>
+    <div class="seq-loop green" style="left:436px"></div>
+  </div>
+  <div class="seq-step" style="top:372px">
+    <span class="seq-no">06</span>
+    <div class="seq-label" style="left:440px;width:410px">binder_proc_transaction：binder_select_thread_ilocked 挑空闲线程挂 thread-&gt;todo；<br>tcomplete(TRANSACTION_COMPLETE) 延迟入队给调用方</div>
+    <div class="seq-loop green" style="left:436px"></div>
+  </div>
+  <div class="seq-step" style="top:430px">
+    <span class="seq-no">07</span>
+    <div class="seq-label" style="left:440px;width:400px">wake_up_interruptible_sync → 服务线程的 ioctl 返回</div>
+    <div class="seq-arrow right green" style="left:436px;width:282px"></div>
+  </div>
+  <div class="seq-step" style="top:488px">
+    <span class="seq-no">08</span>
+    <div class="seq-label" style="left:150px;width:420px">同一 ioctl 读出 BR_TRANSACTION_COMPLETE（请求已被接收）<br><span class="dim">waitForResponse 循环：再次 talkWithDriver，阻塞等 reply</span></div>
+    <div class="seq-arrow left blue" style="left:142px;width:288px"></div>
+  </div>
+  <div class="seq-step" style="top:546px">
+    <span class="seq-no">09</span>
+    <div class="seq-label" style="left:440px;width:410px">binder_thread_read：BR_TRANSACTION + binder_transaction_data<br><span class="dim">data.ptr.buffer = 服务进程自己 mmap 区的地址（零拷贝）</span></div>
+    <div class="seq-arrow left orange" style="left:430px;width:288px"></div>
+  </div>
+  <div class="seq-step" style="top:604px">
+    <span class="seq-no">10</span>
+    <div class="seq-label" style="left:436px;width:410px">executeCommand：mCallingPid/Uid=内核盖章身份<br>cookie→BBinder→transact→onTransact(AIDL 分发) 干活</div>
+    <div class="seq-loop orange" style="left:724px"></div>
+  </div>
+  <div class="seq-step" style="top:662px">
+    <span class="seq-no">11</span>
+    <div class="seq-label" style="left:440px;width:300px">sendReply：ioctl 写 BC_REPLY</div>
+    <div class="seq-arrow left orange" style="left:430px;width:288px"></div>
+  </div>
+  <div class="seq-step" style="top:720px">
+    <span class="seq-no">12</span>
+    <div class="seq-label" style="left:440px;width:410px">binder_transaction(reply=1)：in_reply_to→目标=客户端线程<br><span class="dim">在【客户端】mmap 区分配 buffer → 拷贝 → 挂 client thread-&gt;todo → 唤醒，同时释放 in_reply_to、恢复服务线程优先级</span></div>
+    <div class="seq-loop green" style="left:436px;top:50px"></div>
+  </div>
+  <div class="seq-step" style="top:798px">
+    <span class="seq-no">13</span>
+    <div class="seq-label" style="left:150px;width:430px">BR_REPLY → reply-&gt;ipcSetDataReference（指向自己 mmap 区）→ transact 返回</div>
+    <div class="seq-arrow left green" style="left:142px;width:288px"></div>
+  </div>
+  <div class="seq-step" style="top:856px">
+    <span class="seq-no">14</span>
+    <div class="seq-label" style="left:150px;width:420px">reply Parcel 析构 → BC_FREE_BUFFER（搭下次 ioctl 顺风车归还 buffer）</div>
+    <div class="seq-arrow right blue" style="left:142px;width:288px"></div>
+  </div>
+
+  <div class="seq-summary">
+    <div>一次同步调用 = 客户端 2 次 ioctl + 服务端 2 次 ioctl；数据只经历一次 copy_from_user；buffer 生命周期：分配(3)→翻译(5)→使用(9/13)→BC_FREE_BUFFER 归还(14)</div>
+    <div class="sub">oneway 调用则是：客户端 1 次 ioctl(拿到 COMPLETE 即返回)，服务端 09→10，无 11~13</div>
+  </div>
+</div>
+</div>
 
 图 ④ · 一次同步 IPC 全链路：三次穿越用户/内核边界，两块分属不同进程的 mmap buffer
 
