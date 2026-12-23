@@ -14,10 +14,9 @@ tags: [设计模式, 面向对象, OOP, 意图, UML]
 这种分类有助于学习现有的模式，对发现新的模式也有指导作用，整理成表格如下：<table><thead><tr><td colspan=2></td><td colspan=3 style="text-align:center">**目的**</td></tr></thead><tbody><tr><td colspan=2></td><td style="text-align:center">创建型</td><td style="text-align:center">结构型</td><td style="text-align:center">行为型</td></tr><tr><td rowspan=11 style="text-align:center">**范围**</td><td rowspan=2 style="text-align:center">类</td><td>[工厂方法模式](#FactoryMethod)</td><td>[适配器（类）模式](#Adapter)</td><td>[解释器模式](#Interpreter)</td></tr><tr><td></td><td></td><td>[模板方法模式](#TemplateMethod)</td></tr><tr><td rowspan=9 style="text-align:center">对象</td><td>[抽象工厂](#AbstractFactory)</td><td>[适配器（对象）模式](#Adapter)</td><td>[职责链模式](#ChainOfResponsibility)</td></tr><tr><td>[建造者模式](#Builder)</td><td>[桥接模式](#Bridge)</td><td>[命令模式](#Command)</td></tr><tr><td>[原型模式](#ProtoType)</td><td>[组合模式](#Composite)</td><td>[迭代器模式](#Iterator)</td></tr><tr><td>[单例模式](#Singleton)</td><td>[装饰者模式](#Decorator)</td><td>[中介者模式](#Mediator)</td></tr><tr><td rowspan=5></td><td>[门面模式](#Facade)</td><td>[备忘录模式](#Memento)</td></tr><tr><td>[享元模式](#Flyweight)</td><td>[观察者模式](#Observer)</td></tr><tr><td>[代理模式](#Proxy)</td><td>[状态模式](#State)</td></tr><tr><td rowspan=2></td><td>[策略模式](#Strategy)</td></tr><tr><td>[访问者模式](#Visitor)</td></tr></tbody></table>
 
 ## 意图、UML类图
-{% cq %}
-### 创建型模式
-与对象的创建有关。
-{% endcq %}
+> ### 创建型模式
+> 与对象的创建有关。
+{: .prompt-info }
 
 #### <a name="FactoryMethod">工厂方法</a>
 > 定义一个用于创建对象的接口，让子类决定实例化哪一个类。Factory Method 使一个类的实例化延迟到其子类。
@@ -45,10 +44,9 @@ tags: [设计模式, 面向对象, OOP, 意图, UML]
 
 ![单例模式UML类图]({{ "/assets/images/dp_uml_singleton.png" | relative_url }})
 
-{% cq %}
-### 结构型模式
-处理类或对象的组合。
-{% endcq %}
+> ### 结构型模式
+> 处理类或对象的组合。
+{: .prompt-info }
 
 #### <a name="Adapter">适配器模式</a>
 > 将一个类的接口转换成客户希望的另外一个接口。Adapter 模式使得原本由于接口不兼容而不能一起工作的那些类可以一起工作。
@@ -86,10 +84,9 @@ tags: [设计模式, 面向对象, OOP, 意图, UML]
 
 ![代理模式UML类图]({{ "/assets/images/dp_uml_proxy.png" | relative_url }})
 
-{% cq %}
-### 行为型模式
-对类或对象怎样交互和怎样分配职责进行描述。
-{% endcq %}
+> ### 行为型模式
+> 对类或对象怎样交互和怎样分配职责进行描述。
+{: .prompt-info }
 
 #### <a name="Interpreter">解释器模式</a>
 > 用一个中介对象来封装一系列的对象交互。中介者使各对象不需要显式地相互引用，从而使其耦合松散，而且可以独立地改变它们之间的交互。
