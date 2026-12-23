@@ -1,5 +1,4 @@
 ---
-layout: post
 author: 孙福生
 title: Android截屏并对图片做高斯模糊处理
 cover: "zzz"

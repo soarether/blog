@@ -1,5 +1,4 @@
 ---  
-layout: post  
 title: Java 中的并发
 categories: [blog ]  
 tags: [java ]
