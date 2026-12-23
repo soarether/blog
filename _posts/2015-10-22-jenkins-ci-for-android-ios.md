@@ -42,16 +42,16 @@ jenkins
 Repositories -> https://github.com/openproject/ganchai, 如果是ssh还要配置Credentials。
 Branch -> */master，选定一个要编译的分支代码。
 如下：
-![jenkins中配置git参数]({{ "/assets/images/jenkins_git_config.png" | relative_url }})
+![jenkins中配置git参数](/assets/images/jenkins_git_config.png)
 如果是私有的仓库（比如git://xxxxx.git）,点击Credentials - Add，弹出对话框，配置sshkey最简单了：
-![jenkins中配置git参数]({{ "/assets/images/jenkins_git_sshkey.png" | relative_url }})
+![jenkins中配置git参数](/assets/images/jenkins_git_sshkey.png)
 
 ## 配置自动拉取最新代码
 在构建触发器中，有两种自动拉取代码并编译的策略:
 1. 设置Poll SCM，设置定时器，定时检查代码更新，有更新则编译，否则不编译（我暂时用的是这个）。
-![jenkins中配置Poll SCM]({{ "/assets/images/jenkins_poll_scm.png" | relative_url }})
+![jenkins中配置Poll SCM](/assets/images/jenkins_poll_scm.png)
 2. 也可以设置Build periodically，周期性的执行编译任务。
-![jenkins中配置Poll SCM]({{ "/assets/images/jenkins_build_periodically.png" | relative_url }})
+![jenkins中配置Poll SCM](/assets/images/jenkins_build_periodically.png)
 
 关于定时器的格式，我只能从网上摘抄一段稍微靠谱一点的说明：
 <pre>
@@ -87,7 +87,7 @@ In addition, @yearly, @annually, @monthly, @weekly, @daily, @midnight, @hourly a
 ## 配置gradle - android专用
 请ios的朋友们请飘过.
 如果安装gradle插件成功的话，应该会出现下图的Invoke Gradle script，配置一下:
-![jenkins中配置Gradle]({{ "/assets/images/jenkins_gradle_config.png" | relative_url }})
+![jenkins中配置Gradle](/assets/images/jenkins_gradle_config.png)
 ${WORKSPACE}表示当前job下的workspace目录，主要是存放代码。更多的环境变量请参考文末附录。
 这样，就能自动在project下的app的build/outputs/apk下生成相应的apk.
 编译失败？可能要解决以下2个问题：
@@ -110,7 +110,7 @@ sdk.dir=xx/xx/android-sdk
 ## 配置xcode - ios专用
 请android的同学们飘过。
 安装Xcode插件后，可看到如下图界面，并配置：
-![jenkins中配置Xcode编译]({{ "/assets/images/jenkins_xcode_config.png" | relative_url }})
+![jenkins中配置Xcode编译](/assets/images/jenkins_xcode_config.png)
 这里有两个地方需要注意。
 1. 签名
 2. 需要Shared Schema文件.

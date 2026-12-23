@@ -181,11 +181,11 @@ redex是facebook发布的一款android字节码的优化工具，需要按照说
 redex input.apk -o output.apk --sign -s <KEYSTORE> -a <KEYALIAS> -p <KEYPASS>
 ```
 下面我们来看看它的效果，仅redex的话，减小了157k：
-![only redex]({{ "/assets/images/apk_reduce_redex.png" | relative_url }})
+![only redex](/assets/images/apk_reduce_redex.png)
 如果先进行微信混淆，再redex，减小了565k，redex只贡献了10k：
-![only redex]({{ "/assets/images/apk_reduce_resguard_redex.png" | relative_url }})
+![only redex](/assets/images/apk_reduce_resguard_redex.png)
 如果先进行redex，在进行微信混淆，减小了711k，redex贡献了157k：
-![only redex]({{ "/assets/images/apk_reduce_redex_resguard.png" | relative_url }})
+![only redex](/assets/images/apk_reduce_redex_resguard.png)
 最后一种的效果是最好的，这是很容易解释的，如果最后是redex的重新打包则浪费了前面的7zip压缩，所以为了最优效果要注意顺序。
 另外，据反应redex后会有崩溃的现象，这个要留意一下，我这里压缩之后都是可以正常运行的。
 

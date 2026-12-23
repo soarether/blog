@@ -65,7 +65,7 @@ git最基础也是最重要的两个概念：对象模型和版本跟踪结构�
 每一次提交git会根据内容生成一个SHA1值，作为对象名。
 
 2. 版本跟踪结构分为4个部分：工作区，暂存区，本地仓库，远程仓库。
-![git reset 的几个参数区别示意图]({{ "/assets/images/workspace.png" | relative_url }})
+![git reset 的几个参数区别示意图](/assets/images/workspace.png)
 
 ## 修改提交
 难免在提交之后发现一些错误，希望能亡羊补牢补救一下，这就需要使用如下命令。
@@ -92,7 +92,7 @@ git cherry-pick 5d1c8562cd3d6b902e7d1542940ba39a97179017
 ## reset的艺术
 git reset的艺术就在于它的几个参数的使用。
 当了解上面定义的版本库，暂存区，工作区概念之后，reset的几个参数的区别就非常好说明了，我画了一张图：
-![git reset 的几个参数区别示意图]({{ "/assets/images/reset.png" | relative_url }})
+![git reset 的几个参数区别示意图](/assets/images/reset.png)
 
 ## 二分法定位问题 -- git bisect的使用
 如果一个项目的提交非常对，面对一个不知道什么时候出现的bug，git借用了二分法平均时间最快的思想，提供了git bisect命令。

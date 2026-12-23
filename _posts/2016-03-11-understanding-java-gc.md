@@ -21,7 +21,7 @@ tags: [java,gc,dalvik,art,heap]
 > 非堆内存（Non-Heap Memory）： 存放类加载信息和其它meta-data
 > 其它（Other）： 存放JVM 自身代码等
 
-![Java内存模型]({{ "/assets/images/gc_jvm_memory.gif" | relative_url }})
+![Java内存模型](/assets/images/gc_jvm_memory.gif)
 
 <!-- more -->
 
@@ -34,7 +34,7 @@ tags: [java,gc,dalvik,art,heap]
 > Eden区存放新生的对象。
 > Survivor存放每次垃圾回收后存活的对象。
 
-![堆内存模型]({{ "/assets/images/gc_heap.png" | relative_url }})
+![堆内存模型](/assets/images/gc_heap.png)
 
 看晕了吧，关注这几个问题：
 > 1. 为什么要分新生代和老年代？
@@ -49,7 +49,7 @@ tags: [java,gc,dalvik,art,heap]
 目前市面上有两种算法用来判定一个对象是否为垃圾。
 #### 1. 引用计数算法
 给对象中添加一个引用计数器，每当有一个地方引用它时，计数器值就加1；当引用失效时，计数器值就减1；任何时刻计数器为0的对象就是不可能再被使用的。
-![引用计数算法]({{ "/assets/images/gc_recycled_object.png" | relative_url }})
+![引用计数算法](/assets/images/gc_recycled_object.png)
 优点是简单，高效，现在的objective-c用的就是这种算法。
 缺点是很难处理循环引用，比如图中相互引用的两个对象则无法释放。
 这个缺点很致命，有人可能会问，那objective-c不是用的好好的吗？
@@ -58,7 +58,7 @@ tags: [java,gc,dalvik,art,heap]
 #### 2. 可达性分析算法（根搜索算法）
 为了解决上面的循环引用问题，Java采用了一种新的算法：可达性分析算法。
 从GC Roots（每种具体实现对GC Roots有不同的定义）作为起点，向下搜索它们引用的对象，可以生成一棵引用树，树的节点视为可达对象，反之视为不可达。
-![可达性分析算法]({{ "/assets/images/gc_root_object.png" | relative_url }})
+![可达性分析算法](/assets/images/gc_root_object.png)
 OK，即使循环引用了，只要没有被GC Roots引用了依然会被回收，完美！
 但是，这个GC Roots的定义就要考究了，Java语言定义了如下GC Roots对象：
 > 虚拟机栈（帧栈中的本地变量表）中引用的对象。
@@ -82,20 +82,20 @@ OK，即使循环引用了，只要没有被GC Roots引用了依然会被回收�
 优点是简单，容易实现。
 缺点是容易产生内存碎片，碎片太多可能会导致后续过程中需要为大对象分配空间时无法找到足够的空间而提前触发新的一次垃圾收集动作。
 示意图如下（不用我解说了吧）：
-![标记清除算法示意图]({{ "/assets/images/gc_mark_sweep.png" | relative_url }})
+![标记清除算法示意图](/assets/images/gc_mark_sweep.png)
 
 #### 2. 复制算法 (Copying)
 复制算法将可用内存按容量划分为大小相等的两块，每次只使用其中的一块。当这一块的内存用完了，就将还存活着的对象复制到另外一块上面，然后再把已使用的内存空间一次清理掉，这样一来就不容易出现内存碎片的问题。
 优缺点就是，实现简单，运行高效且不容易产生内存碎片，但是却对内存空间的使用做出了高昂的代价，因为能够使用的内存缩减到原来的一半。
 从算法原理我们可以看出，Copying算法的效率跟存活对象的数目多少有很大的关系，如果存活对象很多，那么Copying算法的效率将会大大降低。
 示意图如下（不用我解说了吧）：
-![复制算法示意图]({{ "/assets/images/gc_copying.png" | relative_url }})
+![复制算法示意图](/assets/images/gc_copying.png)
 
 #### 3. 标记整理算法 (Mark-Compact)
 该算法标记阶段和Mark-Sweep一样，但是在完成标记之后，它不是直接清理可回收对象，而是将存活对象都向一端移动，然后清理掉端边界以外的内存。
 所以，特别适用于存活对象多，回收对象少的情况下。
 示意图如下（不用我解说了吧）：
-![标记整理算法示意图]({{ "/assets/images/gc_mark_compact.png" | relative_url }})
+![标记整理算法示意图](/assets/images/gc_mark_compact.png)
 
 #### 4. 分代回收算法
 分代回收算法其实不算一种新的算法，而是根据复制算法和标记整理算法的的特点综合而成。这种综合是考虑到java的语言特性的。

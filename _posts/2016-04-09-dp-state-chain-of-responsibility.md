@@ -100,7 +100,7 @@ public class Context {
 ```
 现在好了，没有if-else的“丑陋”，可以增加或者删除状态对象，对Context无影响。同时Context也没有了状态逻辑，非常清爽。
 所以，状态模式常常用于具备状态分支if-else有不同的行为且状态是关联的，UML类图如下：
-![状态模式UML类图]({{ "/assets/images/dp_uml_state.png" | relative_url }})
+![状态模式UML类图](/assets/images/dp_uml_state.png)
 
 ## 职责链模式
 > 使多个对象都有机会处理请求,从而避免请求的发送者和接收者之间的耦合关系。将这
@@ -158,7 +158,7 @@ handlerA.handleRequest();
 ```
 A处理不了就交给B，B处理不了就交给C，C处理不了那就没办法了。
 这里没有if-else，具体行为是各个Handler自行负责，把行为巧妙的传递下去，常用于事件传递，UML类图如下：
-![职责链模式UML类图]({{ "/assets/images/dp_uml_chainofresponsibility.png" | relative_url }})
+![职责链模式UML类图](/assets/images/dp_uml_chainofresponsibility.png)
 
 ## 小结
 行为型模式很多都有类似的地方，状态模式和职责链模式分别对状态和行为的传递做了抽象，这也是过程式转化面向对象的一个实践，值得参考。

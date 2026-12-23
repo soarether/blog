@@ -54,14 +54,14 @@ public class Proxy implements ISubject {
 }
 ```
 现在通过ISubject proxy = new Proxy()的proxy对象就能无缝的间接的访问到了RealSubject。UML类图如下：
-![代理模式UML类图]({{ "/assets/images/dp_uml_proxy.png" | relative_url }})
+![代理模式UML类图](/assets/images/dp_uml_proxy.png)
 
 ## 外观模式
 > 为子系统中的一组接口提供一个一致的界面，Facade模式定义了一个高层接口，这个接口使得这一子系统更加容易使用。
 
 外观模式和代理模式形似的地方在于，外观模式是代理模式的宏观版本。代理模式在对象级别代理真实对象，解耦client和真实对象。而外观模式是在系统级别代理子系统，解耦client和子系统，这里的子系统可能还会包括若干子系统。这里还有一个显著的区别就是，外观模式强调的是子系统内的一组接口或者子系统内的一组子系统，它们是1：N的关系。
 
-![外观模式UML示意图]({{ "/assets/images/dp_uml_facade.png" | relative_url }})
+![外观模式UML示意图](/assets/images/dp_uml_facade.png)
 
 这里的SubsystemA，SubsystemB，SubsystemC可大可小，大到包含子系统的大系统，小到子系统的类都可以。
 外观模式对降低系统交互的复杂性提出了指导意见，思想还是松耦合、封装等等。
@@ -141,7 +141,7 @@ public class Mediator implements IMediator {
 从而实现了colleagueA的actionA()触发，就会连贯的出发ColleagueB的actionB()，再进一步出发ColleagueC的actionC()。
 通过调整Mediator的changed()枢纽，就能完成整个一系列对象的各种交互需求了。
 一系列对象的多对多交互变成了一对多，复杂度大大降低，UML类图如下：
-![中介者模式UML类图]({{ "/assets/images/dp_uml_mediator.png" | relative_url }})
+![中介者模式UML类图](/assets/images/dp_uml_mediator.png)
 
 另外，中介者模式使用了注册（注入）和通知（changed），这和观察者模式太像了，的确，中介者模式和观察者模式使用的都是事件驱动模型，场景十分类似。但是观察者模式本来就是一对一或者一对多，所以它的交互路径更短，只相当于Mediator和某一个Colleague的交互而已。正因为此，观察者模式在处理一对多或者一对一问题上使用起来更小巧更灵活，中介者模式就不合适了。
 

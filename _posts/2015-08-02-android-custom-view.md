@@ -93,8 +93,8 @@ tags: Technology
 TextPaint是Paint的子类，用它可以很方便的进行文字的绘制，一般情况下遇到绘制文字的需求时，我们一般用TextPaint所提供的方法。
  绘制text的高度的时候会用到textPaint.descent()和textPaint.ascent()，他们的意义如下：
 
-![]({{ "/assets/capture_custom_view_textpaint1.png" | relative_url }})
-![]({{ "/assets/capture_custom_view_textpaint2.png" | relative_url }})
+![](/assets/capture_custom_view_textpaint1.png)
+![](/assets/capture_custom_view_textpaint2.png)
 
 Baseline是基线，在Android中，文字的绘制都是从Baseline处开始的，Baseline往上至字符“最高处”的距离我们称之为ascent（上坡度），Baseline往下至字符“最低处”的距离我们称之为descent（下坡度），leading（行间距）则表示上一行字符的descent到该行字符的ascent之间的距离。
 

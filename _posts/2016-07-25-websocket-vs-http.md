@@ -40,7 +40,7 @@ Sec-WebSocket-Accept:s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 ```
 至此，HTTP请求物尽其用，如果成功出发onopen事件，否则触发onerror事件，后面的传输则不再依赖HTTP协议。
 总结一下，这张图比较贴切：
-![WebSocket and HTTP]({{ "/assets/images/websocket_websocket_http_tcp.gif" | relative_url }})
+![WebSocket and HTTP](/assets/images/websocket_websocket_http_tcp.gif)
 
 ## 问题二
 

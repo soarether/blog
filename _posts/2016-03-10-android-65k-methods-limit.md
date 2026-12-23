@@ -272,7 +272,7 @@ PS：以上分析得到群里很多朋友的讨论和帮忙。
 ## 新的Jack能否解决65k问题？
 > Jack (Java Android Compiler Kit) is a new Android toolchain that comprises a compiler from Java programming language source to the Android dex file format.
 
-![Jack and Jill Application Build]({{ "/assets/images/65k_jack.gif" | relative_url }})
+![Jack and Jill Application Build](/assets/images/65k_jack.gif)
 新的编译器目前还不了解实现的细节，网上的资料是说解决了65k问题，但看了最新的图，我觉得并不能终结65k问题，暂无法评论。
 
 [Experimental New Android Tool Chain - Jack and Jill](http://tools.android.com/tech-docs/jackandjill)

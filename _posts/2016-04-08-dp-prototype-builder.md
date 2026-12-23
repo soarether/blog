@@ -66,7 +66,7 @@ public class User implements Cloneable {
 }
 ```
 UML类图如下：
-![原型模式UML类图]({{ "/assets/images/dp_uml_prototype.png" | relative_url }})
+![原型模式UML类图](/assets/images/dp_uml_prototype.png)
 
 ## 建造者模式
 > 将一个复杂对象的构建与它的表示分离,使得同样的构建过程可以创建不同的表示。
@@ -158,7 +158,7 @@ public class BuilderB implements IBuilder {
 当然，也可以对产品抽象出一系列具体产品，但考虑到不同的产品它的构建基本不同，产品的抽象意义并不大。
 事实上，就Director和Builder的抽象常常被简化，使用简单的一个Builder即可满足大部分要求。
 UML类图如下：
-![建造者模式UML类图]({{ "/assets/images/dp_uml_builder.png" | relative_url }})
+![建造者模式UML类图](/assets/images/dp_uml_builder.png)
 
 ## 小结
 原型模式和建造者模式，从对象内部考虑对象的创建，更多的是偏向数据或者行为的处理，这和其他很多设计模式偏向关系的处理是有很大的不同的。

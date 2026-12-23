@@ -55,7 +55,7 @@ public class Caretaker {
 }
 ```
 这里还继续抽象Memento，实现IMemento接口，基于此，Memento甚至可以作为Memento的内部类实现，这里不做赘述。备忘录模式UML类图如下：
-![备忘录模式UML类图]({{ "/assets/images/dp_uml_memento.png" | relative_url }})
+![备忘录模式UML类图](/assets/images/dp_uml_memento.png)
 
 ## 解释器模式
 > 给定一个语言,定义它的文法的一种表示,并定义一个解释器,这个解释器使用该表示来解释语言中的句子。
@@ -80,7 +80,7 @@ new Add(
 yVariable);
 ```
 解释器模式虽然简单，但在设计解析模板引擎方面还是应用的很广泛的，UML类图如下：
-![解释器模式UML类图]({{ "/assets/images/dp_uml_interpreter.png" | relative_url }})
+![解释器模式UML类图](/assets/images/dp_uml_interpreter.png)
 
 ## 小结
 通过学习备忘录模式和解释器模式，可以增强面向对象思维，写出更符面向对象式的代码。

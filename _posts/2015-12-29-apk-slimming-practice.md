@@ -43,7 +43,7 @@ android打包本身会对png进行无损压缩，不信大家可以看看apk中�
 > 我们选择不对4.0以下做webp兼容处理，不显示就不显示。否则，要引入webp相关so文件增大apk大小。
 
 通过把下面四张大图换成webp，webp的quality参数按50配置(据说官方评测75是最佳值)，清晰度勉强可以接受，这个值大家具体按产品要求来定。
-![jpg大图转webp]({{ "/assets/images/apk_reduce_big_jpg_webp.png" | relative_url }})
+![jpg大图转webp](/assets/images/apk_reduce_big_jpg_webp.png)
 其中安装jpg转webp工具:
 ```bash
 brew install webp
@@ -69,7 +69,7 @@ cwebp -q 50 a.jpg -o a.webp
 
 ### 5. 覆盖aar里的一些默认的大图
 一些aar库里面包含根本就没有用的图。最典型的是support-v4兼容库中包含一些“可能”用到的图片，实际上在你的app中不会用到。
-![support库资源替换]({{ "/assets/images/apk_reduce_support_res_override.png" | relative_url }})
+![support库资源替换](/assets/images/apk_reduce_support_res_override.png)
 我没有把所有图都替换掉，只是把几张大一点点的图（选中的那些图）用1x1的图片替换，如果9patch图的话，要做成3x3的9patch图替换。
 support库可能还算好的，就怕有些库引用了一些大图而不自知，可以在<project>/build/intermediates/exploded-aar/下的各个aar库的res目录查找检验。
 apk减小了18k。
@@ -77,13 +77,13 @@ apk减小了18k。
 ### 6. 删除armable-v7包的so
 感谢@杨辉__ ,@kymjs张涛的提醒，armable-v7和armable文件夹可以只保留armable。
 当然，armable-v7a的库会对图形渲染方面有很大的改进，因为我们主要是一些业务上动态库，所以删掉无大碍。
-![armable-v7a的so文件列表]({{ "/assets/images/apk_reduce_armable_v7_so.png" | relative_url }})
+![armable-v7a的so文件列表](/assets/images/apk_reduce_armable_v7_so.png)
 apk减小了191k。
 
 ### 7. 微信资源压缩打包
 这个方案网上一直在说，之前一直没有需求或者动力实践，在这里感谢一下@裸奔的凯子哥的推荐和交流，他那边的apk可以压小1M，效果还是比较惊人的。
 这个步骤我是在后面很多步压缩之后测试的，每个阶段的压缩结果都会有些许出入，所以数据仅供参考。
-![微信压缩方案结果比较]({{ "/assets/images/apk_reduce_wechat_7zip.png" | relative_url }})
+![微信压缩方案结果比较](/assets/images/apk_reduce_wechat_7zip.png)
 通过正常压缩，apk包减小了464k。
 如果开启7zip，apk包减小了594k。
 apk减小了594k。
@@ -147,9 +147,9 @@ andResGuard {
 
 ### 8. proguard深度混淆代码
 之前为了简单起见，很多包都直接忽略了，现在启动严格模式，把能混淆的都混淆了：
-![release版本混淆效果]({{ "/assets/images/apk_reduce_proguard_package.png" | relative_url }})
+![release版本混淆效果](/assets/images/apk_reduce_proguard_package.png)
 采用微信压缩方案最终效果比较：
-![最终压缩release版本混淆效果]({{ "/assets/images/apk_reduce_proguard_package_final.png" | relative_url }})
+![最终压缩release版本混淆效果](/assets/images/apk_reduce_proguard_package_final.png)
 apk减小了215k。
 
 PS:混淆后，一定要经过严格测试，有时候甚至很难发现错误，比如我开启严格混淆，用了一段时间之后慢慢发现了两个bug，排除了两个包程序才正常。
@@ -188,10 +188,10 @@ apk没有减小。
 
 ### 12. 表情包在线化
 虽然应用的表情不多，只有50来个，但是如果能把这部分表情放到网上，不仅能有效减小apk大小，还可以方便后期扩展支持：
-![表情列表]({{ "/assets/images/apk_reduce_emoji_list.png" | relative_url }})
+![表情列表](/assets/images/apk_reduce_emoji_list.png)
 打包成emoji_v1.zip, 大小是202k。
 现在把emoji_v1.zip放到网上，按需下载后使用，最终对比结果如下：
-![表情包在线化成效]({{ "/assets/images/apk_reduce_emoji_result.png" | relative_url }})
+![表情包在线化成效](/assets/images/apk_reduce_emoji_result.png)
 apk减小了193k。
 
 ### 13. 全版本兼容的着色方案
@@ -253,11 +253,11 @@ redex是facebook发布的一款android字节码的优化工具，需要按照说
 redex input.apk -o output.apk --sign -s <KEYSTORE> -a <KEYALIAS> -p <KEYPASS>
 ```
 下面我们来看看它的效果，仅redex的话，减小了157k：
-![only redex]({{ "/assets/images/apk_reduce_redex.png" | relative_url }})
+![only redex](/assets/images/apk_reduce_redex.png)
 如果先进行微信混淆，再redex，减小了565k，redex只贡献了10k：
-![only redex]({{ "/assets/images/apk_reduce_resguard_redex.png" | relative_url }})
+![only redex](/assets/images/apk_reduce_resguard_redex.png)
 如果先进行redex，在进行微信混淆，减小了711k，redex贡献了157k：
-![only redex]({{ "/assets/images/apk_reduce_redex_resguard.png" | relative_url }})
+![only redex](/assets/images/apk_reduce_redex_resguard.png)
 最后一种的效果是最好的，这是很容易解释的，如果最后是redex的重新打包则浪费了前面的7zip压缩，所以为了最优效果要注意顺序。
 另外，据反应redex后会有崩溃的现象，这个要留意一下，我这里压缩之后都是可以正常运行的。
 
@@ -267,7 +267,7 @@ redex input.apk -o output.apk --sign -s <KEYSTORE> -a <KEYALIAS> -p <KEYPASS>
 文章发出后，收到了一些朋友的建议，补充几点。
 ### 1. 去除无用的语言资源
 感谢@牧志轩的建议，通过配置resConfigs可以选择只打包哪几种语言，进而去掉各种aar包中全世界的语言，尤其是support包中的。
-![没选择语言的语言包]({{ "/assets/images/apk_reduce_resconfig_default.png" | relative_url }})
+![没选择语言的语言包](/assets/images/apk_reduce_resconfig_default.png)
 选择保留什么语言要根据产品的用户和市场来定，如果只选择默认英语和中文语言，配置如下
 ```
 android {
@@ -277,7 +277,7 @@ android {
 }
 ```
 看看效果：
-![只选择默认英文和中文的语言包效果]({{ "/assets/images/apk_reduce_resconfig_result.png" | relative_url }})
+![只选择默认英文和中文的语言包效果](/assets/images/apk_reduce_resconfig_result.png)
 如果不采用微信压缩方案结果对比，apk减小了197k。
 如果采用微信压缩（开启7zip）对比结果，apk只减小了16k，因为微信对resources.arsc进行了强力压缩，厉害！
 apk减小了16k。

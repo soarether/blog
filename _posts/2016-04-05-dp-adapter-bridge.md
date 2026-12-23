@@ -100,7 +100,7 @@ public class Adapter implements ITarget {
 }
 ```
 这里的Adapter通过组合的方式引用了Adaptee对象，称为对象适配器模式，UML类图如下：
-![对象适配器UML类图]({{ "/assets/images/dp_uml_adapter_object.png" | relative_url }})
+![对象适配器UML类图](/assets/images/dp_uml_adapter_object.png)
 
 #### 类适配器
 如果Adpater不是组合Adaptee而是继承Adaptee来扩展Adaptee以支持新的接口，也能达到适配器模式的效果。
@@ -112,7 +112,7 @@ public class Adapter extends Adaptee implements ITarget {
 }
 ```
 像这种通过继承Adaptee实现，称为类适配器模式。UML类图如下：
-![类适配器UML类图]({{ "/assets/images/dp_uml_adapter_class.png" | relative_url }})
+![类适配器UML类图](/assets/images/dp_uml_adapter_class.png)
 
 可以看出，通过组合对象比继承实现的适配器模式耦合度更小，所以相对来说更推荐使用对象适配器模式。
 
@@ -147,7 +147,7 @@ public class RefineAbstraction extends Abstraction {
 }
 ```
 桥接模式展示了变化因素应该如何安排，UML类图如下：
-![桥接模式UML类图]({{ "/assets/images/dp_uml_bridge.png" | relative_url }})
+![桥接模式UML类图](/assets/images/dp_uml_bridge.png)
 
 另外，提两点注意：
 1. 桥接模式刚好分别用了组合、继承实现了一个二维的扩展，如果要扩充到三维，四维（就是需要支持新领域的扩展）如何处理呢？继承是无法再使用了，但是组合可以无线的添加，比如再组合IImplementor1, IImplementor2等等都是没有问题的。桥接模式已经包含了这种情况，这些IImplementor1，IImplementor2就是多个“实现部分”。显然，组合相比继承组装更轻量扩展更灵活。

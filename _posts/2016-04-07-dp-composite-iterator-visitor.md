@@ -51,7 +51,7 @@ public class ConcreteIterator implements Iterator {
 }
 ```
 迭代器的实现模式几乎是通用的，UML类图如下：
-![迭代器模式UML类图]({{ "/assets/images/dp_uml_iterator.png" | relative_url }})
+![迭代器模式UML类图](/assets/images/dp_uml_iterator.png)
 
 随着语言的发展，集合迭代的需求逐渐朝着更真实更优雅的方向发展，从手动迭代器，到内置迭代器，到stream api，几乎越来越看不到迭代器的实现，越是如此越说明迭代器模式的应用。
 迭代器模式应该给了我们很大启发，它只是集合操作的需求之一，集合操作的更多需求比如filter，map等是否都可以借鉴这种类似的思想呢？显然可以，这里不作展开。
@@ -121,7 +121,7 @@ public abstract class Component {
 在上述代码结构中，它们在add，remove，getChild这些行为表现出不一致性，我们是否有必要进一步改进？
 如果把add，remove，getChild定义在抽象Component里，那么无疑表现出高度一致性，client就能透明的使用这些组件，此种模式称为透明式组合模式。透明式带来的隐患是，Leaf的add，remove，getChild这些操作是无意义的，这种无意义的后果是不可预测的，是不安全的。安全式组合模式不理财这些不一致性，当然这些行为的不一致性将导致Leaf和Component的强制转换，这是安全式的缺点。
 两种方式各有优劣，根据软件具体情况做出取舍决定，UML类图如下：
-![组合器模式UML类图]({{ "/assets/images/dp_uml_composite.png" | relative_url }})
+![组合器模式UML类图](/assets/images/dp_uml_composite.png)
 
 
 ## 访问者模式
@@ -221,7 +221,7 @@ for (IElement element : elements) {
 }
 ```
 访问者模式的UML类图：
-![访问者模式UML类图]({{ "/assets/images/dp_uml_visitor.png" | relative_url }})
+![访问者模式UML类图](/assets/images/dp_uml_visitor.png)
 
 ## 小结
 迭代器模式随着发展，已经成为各大语言的标准语法糖。

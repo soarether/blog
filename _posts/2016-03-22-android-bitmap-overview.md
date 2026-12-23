@@ -81,7 +81,7 @@ public void recycle() {}
 ```
 事实上这个说法是不准确的，是不能作为recycle()方法不调用的依据的。
 因为从commit history中看，这行注释早在08年初始化代码的就有了，但是早期的代码并没有因此不需要recycle()方法了。
-![bitmap recycle history]({{ "/assets/images/bitmap_recycle_history.png" | relative_url }})
+![bitmap recycle history](/assets/images/bitmap_recycle_history.png)
 如果3.0之后真的完全不需要主动recycle()，最新的AOSP源码应该有相应体现，我查了SystemUI和Gallery2的代码，并没有取缔Bitmap的recycle()方法。
 所以，我个人认为，如果Bitmap真的不用了，recycle一下又有何妨？
 PS：至于医生说的那个bug，显然是一种优化策略，APP开发中加个两个bitmap不相等的判断条件即可。
@@ -151,7 +151,7 @@ static boolean canUseForInBitmap(
 > 2.每当缓存命中（即缓存数据被访问），则将数据移到链表头部；
 > 3.当链表满的时候，将链表尾部的数据丢弃。
 
-![bitmap_lru]({{ "/assets/images/bitmap_lru.png" | relative_url }})
+![bitmap_lru](/assets/images/bitmap_lru.png)
 
 #### LruCache
 在Android3.1和support v4中均提供了Lru算法的实现类LruCache。

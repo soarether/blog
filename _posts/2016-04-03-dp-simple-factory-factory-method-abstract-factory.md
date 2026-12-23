@@ -55,7 +55,7 @@ public static final int TYPE_A = 1;
 ```
 好了，client无须直接new具体的ProductA或者ProductB，而能通过Factory得到它们，当然，需要传一下参数的。
 这就是简单工厂，UML示意图如下：
-![简单工厂UML示意图]({{ "/assets/images/dp_uml_factory_simple.png" | relative_url }})
+![简单工厂UML示意图](/assets/images/dp_uml_factory_simple.png)
 这里可以进一步解耦client和Factory的关系，那就是static化Factory或create方法，这就是静态工厂。静态工厂让使用Factory变得简单，但也让Factory变的不那么面向对象了（不能再继承扩展），所以这是一个简单和扩展的选择，实际场景自然有它们存在的需求，应酌情使用。
 
 简单工厂模式的代码基本上是随处可见，这样的代码应该经常写吧：
@@ -104,7 +104,7 @@ public class FactoryB implements IFactory {
 有的同学就要问了，是不创建Product了，但是全变成创建Factory了，感觉一样啊？
 答案是，不一样的。请回看“工厂类的意义”。
 工厂方法的UML示意图如下：
-![简单工厂UML示意图]({{ "/assets/images/dp_uml_factory_method.png" | relative_url }})
+![简单工厂UML示意图](/assets/images/dp_uml_factory_method.png)
 
 PS：这里client和具体Factory的耦合，可以根据具体场景，用反射、注解等技术手段再解耦，本文的重点不在于此，不做讨论。
 
@@ -180,7 +180,7 @@ public class Factory3 implements IFactory {
 }
 ```
 当你改变关注点时事情就会发生变化。抽象工厂的UML示意图如下：
-![抽象工厂UML示意图]({{ "/assets/images/dp_uml_factory_abstract.png" | relative_url }})
+![抽象工厂UML示意图](/assets/images/dp_uml_factory_abstract.png)
 
 从这个图中，这里再强调一下，抽象工厂和工厂方法的模型是有本质区别的：
 > 工厂方法（包括简单工厂）的ProductA和ProductB是同源的，都是继承自IProduct。

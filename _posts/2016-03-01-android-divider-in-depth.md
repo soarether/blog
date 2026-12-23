@@ -32,14 +32,14 @@ ListView的divider默认是左右两头到底的，如何简单的设置一个�
 </layer-list>
 ```
 其中inset除了左边距insetLeft, 还有insetTop、insetRight、insetBottom, 效果图：
-![ListView定制divider的编剧]({{ "/assets/images/divider_listview_padding.jpg" | relative_url }})
+![ListView定制divider的编剧](/assets/images/divider_listview_padding.jpg)
 
 <!-- more -->
 
 ### 2. 最后一项的divider
 很多同学可能发现了，ListView最后一项的divider有时候有，有时候又没有。
 我画个图大家就都能理解了：
-![ListView最后一项的divider]({{ "/assets/images/divider_listview_last_divider.jpg" | relative_url }})
+![ListView最后一项的divider](/assets/images/divider_listview_last_divider.jpg)
 
 上面是数据不足的显示效果，如果数据满屏的话，都是看不多最后的divider的。
 真相是，当ListView高度是不算最后一项divider的，所以只有在match_parent的情况下，ListView的高度是有余的，才能画出最后的那个divider。
@@ -284,7 +284,7 @@ dividerItemDecoration.setWidth(DisplayLess.$dp2px(16) + 1);
 </RelativeLayout>
 ```
 效果图如下，顺便我们也看看它的Overdraw状态：
-![Wechat setting layout]({{ "/assets/images/divider_backgroud_view_margin.png" | relative_url }})
+![Wechat setting layout](/assets/images/divider_backgroud_view_margin.png)
 通过分析Overdraw的层次，我们发现为了一个小小的边距，设置了整个groud_container的背景，从而导致了一次Overdraw。
 能不能优化掉这个Overdraw？答案是肯定的。
 背景肯定要去掉，但是这个左边距的View就不能这么简单的写了，需要自定义一个View，它要支持能把左边距的空出的16dp的线用list_item_normal的颜色值绘制一遍，这样才能看的出左边距。
@@ -421,13 +421,13 @@ public class SpaceDividerView extends View {
 </RelativeLayout>
 ```
 效果图和Overdraw状态如下：
-![Wechat setting layout with SpaceDividerView]({{ "/assets/images/divider_backgroud_view_space.png" | relative_url }})
+![Wechat setting layout with SpaceDividerView](/assets/images/divider_backgroud_view_space.png)
 界面中group_container那块由之前的绿色变成了蓝色，说明减少了一次Overdraw。
 上述情况下，SpaceDividerView解耦了背景色，优化了Overdraw，而且这个SpaceDividerView也是支持4个方向的，使用起来特别方便。
 
 ## 阴影divider
 阴影分割线的特点是重叠在下面的view之上的，它的目的是一种分割线的立体效果。
-![shadow divider]({{ "/assets/images/divider_shadow.png" | relative_url }})
+![shadow divider](/assets/images/divider_shadow.png)
 使用RelativeLayout并控制上边距离可以实现：
 ```xml
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"

@@ -47,7 +47,7 @@ public class Singleton {
 ```
 <!-- more -->
 单例模式的UML示意图如下：
-![单例模式UML示意图]({{ "/assets/images/dp_uml_singleton.png" | relative_url }})
+![单例模式UML示意图](/assets/images/dp_uml_singleton.png)
 
 ## 状态化单例
 当你改变关注点时事情就会发生变化。
@@ -151,7 +151,7 @@ public class Flyweight implements IFlyweight {
 extrinsicState用于存储不被共享的那些信息，把这些信息剥离出来才能使Flyweight共享最大化。
 extrinsicState可以是任何类型，取决于非共享的信息量。
 最终，享元模式的UML示意图如下：
-![享元模式UML示意图]({{ "/assets/images/dp_uml_flyweight.png" | relative_url }})
+![享元模式UML示意图](/assets/images/dp_uml_flyweight.png)
 
 思考：享元模式 = 单例模式 + 工厂模式？
 

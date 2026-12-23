@@ -9,7 +9,7 @@ tags: linux
 
 ## 官方网站：
 https://github.com/tldr-pages/tldr
-![tldr man]({{ "/assets/images/tldr_man.png" | relative_url }})
+![tldr man](/assets/images/tldr_man.png)
 
 ## 命令列表
 执行tldr list,得到一些常用的命令列表

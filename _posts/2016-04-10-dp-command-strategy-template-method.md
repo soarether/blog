@@ -53,13 +53,13 @@ public class Command implements ICommand {
 }
 ```
 Lambda表达式可以说是此类简化版本的一个极致实现了，命令模式的UML类图如下:
-![命令模式UML类图]({{ "/assets/images/dp_uml_command.png" | relative_url }})
+![命令模式UML类图](/assets/images/dp_uml_command.png)
 
 ## 策略模式
 > 定义一系列的算法,把它们一个个封装起来, 并且使它们可相互替换。本模式使得算法可独立于使用它的客户而变化。
 
 先看看策略模式的UML类图：
-![策略模式UML类图]({{ "/assets/images/dp_uml_strategy.png" | relative_url }})
+![策略模式UML类图](/assets/images/dp_uml_strategy.png)
 
 有没有发现和上面的命令模式UML类图有着高度重叠，区别在于：
 命令模式强调的是对已有行为的一个封装，而策略模式强调的是一系列未知算法的替换，这些算法需要独立的实现。
@@ -132,7 +132,7 @@ public class ConcreteClass extends AbstractClass {
 ```
 巧妙的地方（如果硬要说这里面有巧妙的话）就是templateMethod只需要挂“钩子”，而把这些钩子的具体实现延迟到子类，这在一些有固定骨架的场景下非常有用，比如生命周期等。
 相比于策略模式使用组合替换算法，模板方法使用继承，UML类图如下：
-![模板方法模式UML类图]({{ "/assets/images/dp_uml_template_method.png" | relative_url }})
+![模板方法模式UML类图](/assets/images/dp_uml_template_method.png)
 
 ## 小结
 三个模式都很好理解，是面向对象应用的基本模式。

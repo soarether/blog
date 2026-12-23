@@ -53,7 +53,7 @@ HTTP协议使用如此广泛，开发者务必要做到“知”，“会”。
 
 ## 示意图
 把上面的过程画成示意图如下：
-![http 请求和响应过程]({{ "/assets/images/http_request_and_response.gif" | relative_url }})
+![http 请求和响应过程](/assets/images/http_request_and_response.gif)
 但是那些代码到底是什么意思呢？
 听我慢慢说来。
 
@@ -193,7 +193,7 @@ HTTP状态码标明客户端HTTP请求的返回结果，结果是否正确，应
 >HTTP持久连接（HTTP persistent connection，也称作HTTP keep-alive或HTTP connection reuse）是使用同一个TCP连接来发送和接收多个HTTP请求/应答，而不是为每一个新的请求/应答打开新的连接的方法。
 
 可以说，http1.1相对于http1.0的一个最大的改进就是默认支持http持久连接了。
-![http 持久连接示意图]({{ "/assets/images/http_persistent.png" | relative_url }})
+![http 持久连接示意图](/assets/images/http_persistent.png)
 
 在android客户端中如果要关闭持久连接（以google http client为例）
 ***

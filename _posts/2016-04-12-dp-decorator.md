@@ -95,5 +95,5 @@ public class DecoratorC extends Decorator {
 }
 ```
 
-![装饰者模式UML类图]({{ "/assets/images/dp_uml_decorator.png" | relative_url }})
+![装饰者模式UML类图](/assets/images/dp_uml_decorator.png)
 ## 小结

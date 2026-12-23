@@ -124,5 +124,5 @@ Starting the app (/Users/fengjian/Tools/android-sdk/platform-tools/adb shell am 
 Starting: Intent { cmp=com.justnocode/.MainActivity }
 ```
 成功了，显示了MainActivity，一个简单的说明页面,
-![react native 第一次主页面]({{ "/assets/images/react_native_main_activity.png" | relative_url }})
+![react native 第一次主页面](/assets/images/react_native_main_activity.png)
 

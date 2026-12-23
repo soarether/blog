@@ -117,7 +117,7 @@ public class ConcreteSubject extends AbstractSubject {
 ```
 写这么一大堆重复代码，是为了强调，抽象和接口从思想层面上是一致的，但是从使用角度还是要视具体情况。
 观察者模式的UML类图如下：
-![观察者模式UML示意图]({{ "/assets/images/dp_uml_observer.png" | relative_url }})
+![观察者模式UML示意图](/assets/images/dp_uml_observer.png)
 
 ## 推/拉模型
 前面重点讨论了Event的发送，很多时候发送Event时需要传递数据，这个时候隐藏着一个微妙的区别：
