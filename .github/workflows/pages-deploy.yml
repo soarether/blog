@@ -57,7 +57,7 @@ jobs:
             \-\-ignore-missing-alt \
             \-\-allow-missing-href \
             \-\-no-enforce-https \
-            \-\-ignore-files "kb/" \
+            \-\-ignore-files "/kb/" \
             \-\-ignore-urls "/^http:\/\/127.0.0.1/,/^http:\/\/0.0.0.0/,/^http:\/\/localhost/"
 
       - name: Upload site artifact
